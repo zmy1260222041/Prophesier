@@ -1,0 +1,72 @@
+[
+  {
+    "id": "dot-product",
+    "label": "A dot product measures how aligned two vectors are",
+    "definition": "For equal-length vectors a and b, a·b = Σ aᵢbᵢ. It is large and positive when they point the same way, near 0 when they are orthogonal, and negative when they point in opposite directions.",
+    "aliases": ["dot product", "点积", "内积", "inner product"],
+    "requires": []
+  },
+  {
+    "id": "softmax-normalize",
+    "label": "Softmax turns scores into probabilities that sum to 1",
+    "definition": "softmax(z)ᵢ = exp(zᵢ) / Σⱼ exp(zⱼ). Every output is positive and the outputs sum to 1, so larger scores get larger shares. Adding the same constant to every score changes nothing.",
+    "aliases": ["softmax", "归一化指数"],
+    "requires": []
+  },
+  {
+    "id": "cross-entropy-loss",
+    "label": "Cross-entropy loss is the negative log probability of the correct class",
+    "definition": "For a one-hot target, L = −log p(correct). It is 0 when the correct class gets probability 1 and grows without bound as that probability approaches 0.",
+    "aliases": ["cross-entropy", "交叉熵", "负对数似然", "negative log-likelihood"],
+    "requires": ["softmax-normalize"]
+  },
+  {
+    "id": "gradient-descent",
+    "label": "Gradient descent lowers the loss by stepping against the gradient",
+    "definition": "θ ← θ − η ∇L(θ). The gradient points toward the steepest increase of the loss, so a small step the opposite way lowers it; the learning rate η sets the step size.",
+    "aliases": ["gradient descent", "梯度下降"],
+    "requires": []
+  },
+  {
+    "id": "chain-rule",
+    "label": "The chain rule multiplies local derivatives along a composition",
+    "definition": "If y = f(g(x)) then dy/dx = f′(g(x)) · g′(x). For a longer composition the derivative is the product of the local derivatives along the chain.",
+    "aliases": ["chain rule", "链式法则", "链式求导"],
+    "requires": []
+  },
+  {
+    "id": "backpropagation",
+    "label": "Backpropagation computes every parameter's gradient with one backward sweep",
+    "definition": "A forward pass stores each layer's intermediate values; backpropagation then applies the chain rule from the loss backwards, reusing each layer's result for the layer before it, so all gradients cost about one extra pass.",
+    "aliases": ["backpropagation", "back-propagation", "backprop", "反向传播"],
+    "requires": ["chain-rule", "gradient-descent"]
+  },
+  {
+    "id": "residual-connection",
+    "label": "A residual connection adds a sublayer's input back to its output",
+    "definition": "y = x + F(x). The sublayer F only has to learn a correction to x, and gradients also flow through the identity path, which makes deep stacks trainable.",
+    "aliases": ["residual connection", "skip connection", "残差连接", "跳跃连接"],
+    "requires": []
+  },
+  {
+    "id": "self-attention",
+    "label": "Self-attention mixes value vectors with softmax weights over dot-product scores",
+    "definition": "Each position scores every position with a dot product between its query and their keys, turns the scores into weights with softmax, and outputs the weighted sum of the value vectors.",
+    "aliases": ["self-attention", "自注意力"],
+    "requires": ["dot-product", "softmax-normalize"]
+  },
+  {
+    "id": "multi-head-attention",
+    "label": "Multi-head attention runs several attentions in parallel on different projections",
+    "definition": "The model dimension is split across h heads; each head has its own query, key and value projections and its own softmax weights, and the head outputs are concatenated and projected back.",
+    "aliases": ["multi-head attention", "multihead attention", "多头注意力"],
+    "requires": ["self-attention"]
+  },
+  {
+    "id": "kv-cache",
+    "label": "A KV cache stores past keys and values so decoding does not recompute them",
+    "definition": "When generating token by token, the keys and values of earlier tokens never change, so they are kept in memory and only the new token's query, key and value are computed at each step.",
+    "aliases": ["KV cache", "KV 缓存", "键值缓存"],
+    "requires": ["self-attention"]
+  }
+]
