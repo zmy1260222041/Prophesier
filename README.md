@@ -145,7 +145,7 @@ limitations are in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 | `ask TOPIC ROUND` | Register 1 to 3 check questions before sending them |
 | `observe TOPIC EVENT` | Record what the user showed; the program derives the status |
 | `feedback A [B ...] --outcome unclear\|verbose` | The one-letter correction (or a concept ID) |
-| `brief --prompt TEXT` / `brief --topic TOPIC` | The block a hook would inject / a topic's concepts by tier |
+| `brief --prompt TEXT [--log]` / `brief --topic TOPIC` | The block a hook would inject (a preview; a host without a hook adds `--log` to record it as a hook does) / a topic's concepts by tier |
 | `show TOPIC [--summary]`, `topics`, `history TOPIC [NODE]` | Read the graph, node statuses, what is ready, pending questions |
 | `concepts search\|show\|add\|map\|merge\|import\|export\|strict` | The concept registry and the node-to-concept mapping (`strict on` makes `graph` refuse unmapped nodes: a good guardrail once your agent writes graphs reliably) |
 | `measure` | Hit rate, tier counts, corrections, missed explanations per 100 assumed-known concepts |

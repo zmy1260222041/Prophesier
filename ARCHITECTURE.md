@@ -256,7 +256,9 @@ extension follows rules that keep both directions working:
   `concepts search|show|export` never create, migrate or modify a file. A missing database is an error (exit 2), not
   a new empty file, so a typo in `--db` cannot silently start a second store. (`topics`, `show` and `history` keep the
   behaviour of the earlier tool: they create or migrate the database if needed, which is also what makes
-  `topics` a safe first command on a cold start.)
+  `topics` a safe first command on a cold start.) The one exception is the briefs log: `brief --hook` and
+  `brief --log` read the same way, then append one row to `briefs` through a separate, best-effort connection, and
+  only to a database that already exists. A plain `brief --prompt` is a preview and writes nothing.
 - **JSON output only gains fields.** Existing keys keep their meaning, so renderers and other agents that parse
   `show` keep working.
 - **Version 1 databases migrate in place** (`assessments.observation` is added) on the first command that is not
@@ -485,7 +487,8 @@ No hook is shipped for them, but the loop does not need one:
 - `python3 scripts/hook.py rules` prints the host-agnostic rule (`rules/learning-loop.md`) with the tool path filled
   in, for `AGENTS.md`, `.cursor/rules/`, or any equivalent.
 - Without a hook, the rule tells the agent to fetch the brief itself:
-  `learning_state.py brief --prompt "<the user's message>"` prints the same block.
+  `learning_state.py brief --prompt "<the user's message>" --log` prints the same block and logs it as a hook would,
+  so a later `feedback A` can find its letter. Without `--log` (or `--hook`) the command is a preview and logs nothing.
 
 ### 5.4 Failure model
 

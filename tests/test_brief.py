@@ -201,6 +201,16 @@ class BriefTest(Base):
         self.assertIn("本主题没有记录、但用到的概念在别的主题独立答对过：Exponentiate, normalise（共 1 个）", text)
         self.assertIn("其余节点：没有任何记录 2 个", text)
 
+    def test_the_topic_block_lists_self_reported_nodes_apart_from_blank_ones(self):
+        observe(self.db_path, "t", "e1", [answer("softmax", "self_report", "understood", "said they got it")])
+        observe(self.db_path, "t", "e2", [dict(answer("scores", "apply", "correct", "right after seeing the example"),
+                                               assistance="shown")])
+        text = self.brief(message="continue", recent_hours=6)["text"]
+        self.assertIn("待验证（仅自报/有提示）：", text)
+        self.assertIn("Exponentiate, normalise", text)
+        self.assertIn("Linear scores", text)
+        self.assertIn("其余节点：没有任何记录 1 个", text)   # only `loss` has no record at all
+
     def test_a_topic_that_went_quiet_is_not_continued(self):
         observe(self.db_path, "t", "e1", [answer("softmax", "explain", "correct", "explained it")])
         self.assertIn("主题续接", self.brief(message="continue", recent_hours=6)["text"])
@@ -264,16 +274,19 @@ class BriefCliTest(Base):
         text = self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0")
         self.assertEqual(text.returncode, 0)
         self.assertIn("A 当已知：Softmax", text.stdout)
-        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 1)
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 0, "a plain --prompt is a preview: not logged")
         record = json.loads(self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0",
-                                          "--no-log", "--json").stdout)
+                                          "--log", "--json").stdout)
         self.assertEqual(record["items"][0]["letter"], "A")
-        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 1, "--no-log writes nothing")
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 1, "--log writes the row a hook would")
+        self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0", "--log", "--no-log")
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 1, "--no-log wins over --log")
         hook = self.cli_text("brief", "--hook", "--recent-hours", "0",
                              data=json.dumps({"prompt": "what is softmax", "session_id": "s"}))
         output = json.loads(hook.stdout)["hookSpecificOutput"]
         self.assertEqual(output["hookEventName"], "UserPromptSubmit")
         self.assertTrue(output["additionalContext"].startswith(brief.HEADER))
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 2, "hook mode logs what it injects")
         empty = self.cli_text("brief", "--hook", "--recent-hours", "0", data='{"prompt": "zip it"}')
         self.assertEqual((empty.returncode, empty.stdout), (0, ""))
         before = self.rows("SELECT count(*) FROM briefs")[0][0]
@@ -283,7 +296,7 @@ class BriefCliTest(Base):
 
     def test_feedback_by_letter_and_by_id(self):
         observe(self.db_path, "t", "e1", [answer("softmax", "explain", "correct", "explained it")])
-        self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0")
+        self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0", "--log")
         result = cli(self.db_path, "feedback", "A", "--outcome", "unclear")
         self.assertEqual(result["feedback"][0]["concept"], "softmax-normalize")
         self.assertEqual(result["feedback"][0]["tier"], "展开")
@@ -297,8 +310,9 @@ class BriefCliTest(Base):
     def test_a_letter_resolves_to_the_latest_brief_that_used_it(self):
         observe(self.db_path, "t", "e1", [answer("softmax", "explain", "correct", "ok"),
                                           answer("scores", "explain", "correct", "ok")])
-        self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0")             # A = softmax
-        self.cli_text("brief", "--prompt", "what is a linear classifier", "--recent-hours", "0")  # A = linear-score
+        self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0", "--log")             # A = softmax
+        self.cli_text("brief", "--prompt", "what is a linear classifier", "--recent-hours", "0", "--log")  # A = linear-score
+        self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0")   # a preview must not take A back
         self.assertEqual(cli(self.db_path, "feedback", "A")["feedback"][0]["concept"], "linear-score")
 
     def test_two_briefs_in_the_same_second_are_ordered_by_insertion_not_by_their_random_ids(self):
@@ -318,8 +332,8 @@ class BriefCliTest(Base):
 
     def test_measure_reports_briefs_and_feedback(self):
         observe(self.db_path, "t", "e1", [answer("softmax", "self_report", "unclear", "lost me")])
-        self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0")
-        self.cli_text("brief", "--prompt", "please zip my code", "--recent-hours", "0")
+        self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0", "--log")
+        self.cli_text("brief", "--prompt", "please zip my code", "--recent-hours", "0", "--log")
         cli(self.db_path, "feedback", "softmax-normalize")
         result = cli(self.db_path, "measure")
         self.assertEqual(result["briefs"]["total"], 1, "only briefs that said something are logged")
@@ -333,7 +347,7 @@ class BriefCliTest(Base):
     def test_the_missed_explanation_rate_counts_feedback_per_known_concept(self):
         observe(self.db_path, "t", "e1", [answer("softmax", "explain", "correct", "explained it")])
         for _ in range(4):
-            self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0")
+            self.cli_text("brief", "--prompt", "what is softmax", "--recent-hours", "0", "--log")
         cli(self.db_path, "feedback", "A", "--outcome", "unclear")
         briefs = cli(self.db_path, "measure")["briefs"]
         self.assertEqual((briefs["treated_as_known"], briefs["feedback"]["unclear"]), (4, 1))

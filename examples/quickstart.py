@@ -128,7 +128,8 @@ def main():
 
         print(f'[3/5] Next message from the user: "{MESSAGE}"')
         # --recent-hours 0 hides the "topic continuation" block so the output focuses on the concept tiers.
-        record = demo.run("brief", "--prompt", MESSAGE, "--recent-hours", "0", "--json",
+        # --log records the brief as the hook does; without it the command would only be a preview.
+        record = demo.run("brief", "--prompt", MESSAGE, "--recent-hours", "0", "--json", "--log",
                           note="what the hook injects before the model writes")
         print(indent(record["text"]))
         check(tiers_of(record) == {"residual-connection": "展开", "softmax-normalize": "当已知"}, "first brief tiers")
@@ -145,7 +146,8 @@ def main():
         check(feedback["feedback"][0]["concept"] == "softmax-normalize", "letter A resolves to softmax")
         print(f"    -> softmax-normalize is now: {feedback['feedback'][0]['tier']}"
               f"  ({feedback['feedback'][0]['reason']})")
-        record = demo.run("brief", "--prompt", MESSAGE, "--recent-hours", "0", "--json", note="same message, next turn")
+        record = demo.run("brief", "--prompt", MESSAGE, "--recent-hours", "0", "--json", "--log",
+                          note="same message, next turn")
         print(indent(record["text"]))
         check(tiers_of(record) == {"residual-connection": "展开", "softmax-normalize": "展开"}, "tiers after feedback")
         print("    Both concepts are 展开 now: one flip, no retraining, effective on the very next message.\n")

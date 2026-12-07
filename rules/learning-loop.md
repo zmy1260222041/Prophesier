@@ -37,17 +37,25 @@ Rules of use:
 
 1. **Always answer the user's actual question fully.** Tiers govern the supporting and prerequisite concepts you pass
    through, never the concept the user asked about. A question about softmax is not skipped because softmax is `当已知`.
-2. The block may contain `主题续接` (topic continuation): a topic the user studied recently, its pending check
+2. **A one-line gloss must not be misreadable.** If a gloss, or any short summary, leans on a word that is easy to
+   read backwards ("flat", "saturated", "truncated", "cannot see the future"), attach one tiny example or boundary
+   case that pins it down: scores `[8, 0]` → softmax ≈ `[0.9997, 0.0003]`, almost one-hot, so the slope p(1 − p) is
+   ≈ 0.0003; "cannot see the future" still lets position 1 see itself. A bare slogan is how a `一句带过` concept gets
+   learned wrong.
+3. The block may contain `主题续接` (topic continuation): a topic the user studied recently, its pending check
    questions, and node states. Use it only if the message really continues that topic (it answers a pending question,
    or says "continue"). For anything else, ignore it and do not mention pending questions. If a node-level line
    there ("clear") and a concept tier disagree, which can happen after a letter correction, the concept tier
-   decides how much you explain.
-3. No brief in your context? Treat every concept as unconfirmed: one-sentence gloss for supporting concepts, a full
+   decides how much you explain. Its `待验证（仅自报/有提示）` line (unverified: self-reported or hinted only) lists
+   nodes whose only evidence is a claim of understanding or a right answer after a hint. Treat them like `还不清楚`
+   (not clear yet), never as mastered: before you build on one, check it with one short independent question (3.3).
+4. No brief in your context? Treat every concept as unconfirmed: one-sentence gloss for supporting concepts, a full
    explanation for what was asked. Do not invent tiers. A host with a hook may simply have had nothing to say (empty
    store, no concept matched). **If your host has no hook at all**, fetch the brief yourself before you write a
-   learning answer: `python3 {{STATE_TOOL}} brief --prompt "<the user's message>"` prints the same block, or nothing
-   when there is nothing to say. Run it without `--no-log`: the log is what lets a later `feedback A` find its letter.
-4. Before the second half of a long answer you can run `python3 {{STATE_TOOL}} brief --topic <topic-id>`. It lists all
+   learning answer: `python3 {{STATE_TOOL}} brief --prompt "<the user's message>" --log` prints the same block, or
+   nothing when there is nothing to say. Keep `--log`: without it the command is only a preview and logs nothing, and
+   the log is what lets a later `feedback A` find its letter.
+5. Before the second half of a long answer you can run `python3 {{STATE_TOOL}} brief --topic <topic-id>`. It lists all
    concepts of a topic by tier. Start from the lowest prerequisite that is under `展开`.
 
 ## 2. State your assumptions; let the user correct them with one letter
@@ -169,7 +177,18 @@ something else or asked not to be quizzed.
 
 Each question must be answerable from its own text: name the object, give the numbers, say what is asked. Test the
 causal step people get backwards ("if every score goes up by 5, do the weights change?"), not a definition they can
-recite. Register the questions before you send them:
+recite. The forward example alone, or one value plugged into the formula, rarely exposes a misconception, so each
+round also covers at least one of:
+
+- **a counter-premise variant**: change or reverse one condition and ask whether the conclusion survives (the same
+  inputs with new parameters, against the same parameters with new inputs);
+- **a paired contrast** that checks both sides: vanishing against exploding gradients, both ends of a clipped range,
+  a boundary that includes position t against one that excludes it. Passing one side does not verify the node;
+- **formula to shape**: from the formula, pick the curve or the limiting case (as the scores spread apart, does softmax
+  approach one-hot or uniform?).
+
+For a rearranged formula, write the matrix shapes and the order of multiplication before reasoning about meaning.
+Register the questions before you send them:
 
 <!-- example:ask -->
 ```bash
@@ -182,6 +201,11 @@ JSON
 
 Then send the questions in your reply and **stop and wait**. A round that still has unanswered questions blocks the
 next `ask` unless you pass `--replace`.
+
+**If the user says "next" or "skip"** while the node is not verified yet, first offer one ten-second, single-step
+question (true/false or one choice, on a reversed premise, a graph or a boundary). If they decline again, move on:
+record the skip as weak evidence (`self_report`, `understood`, evidence "skipped the check twice"), never as a correct
+answer, and say in one line that the node has not been verified independently.
 
 ### 3.4 Record what the user showed (`observe`)
 

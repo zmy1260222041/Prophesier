@@ -128,7 +128,7 @@ flowchart LR
 | `ask TOPIC ROUND` | 发检查题之前先登记 1 到 3 道 |
 | `observe TOPIC EVENT` | 记录用户的表现，状态由程序推出 |
 | `feedback A [B ...] --outcome unclear\|verbose` | 一个字母的纠正（也可以写概念 ID） |
-| `brief --prompt TEXT` / `brief --topic TOPIC` | 钩子会注入的清单 / 一个主题里各概念的档位 |
+| `brief --prompt TEXT [--log]` / `brief --topic TOPIC` | 钩子会注入的清单（只是预览；没有钩子的宿主加 `--log`，像钩子一样记进日志）/ 一个主题里各概念的档位 |
 | `show TOPIC [--summary]`、`topics`、`history TOPIC [NODE]` | 查看图、节点状态、下一步该查哪里、待答题 |
 | `concepts search\|show\|add\|map\|merge\|import\|export\|strict` | 概念表和「节点到概念」的映射（`strict on` 会让 `graph` 拒绝带有未映射节点的写入：等你的智能体能稳定地写图之后，这是个好护栏） |
 | `measure` | 命中率、各档计数、被纠正的次数、每 100 个当作已知的概念里漏讲了几个 |

@@ -20,9 +20,14 @@ chit-chat, or when the user asks not to be quizzed.
 
 - **Always answer the user's actual question fully.** Tiers govern supporting concepts you pass through, never the
   concept that was asked about.
+- **A one-line gloss must not be misreadable.** If it leans on a word that is easy to read backwards ("flat",
+  "saturated", "cannot see the future"), attach one tiny example or boundary case: scores `[8, 0]` → softmax ≈
+  `[0.9997, 0.0003]`, almost one-hot, slope ≈ 0.0003; "cannot see the future" still lets position 1 see itself.
 - `主题续接` (topic continuation) applies only if the message really continues that topic (answers a pending
   question, says "continue"). Otherwise ignore it and do not mention pending questions. If a node-level line and a
-  concept tier disagree (possible after a letter correction), the concept tier decides how much you explain.
+  concept tier disagree (possible after a letter correction), the concept tier decides how much you explain. Its
+  `待验证（仅自报/有提示）` line lists nodes with only a claim of understanding or a hinted answer: like `还不清楚`,
+  they are not mastered, so check one with a short independent question before you build on it.
 - No brief means every concept is unconfirmed: one-sentence gloss for supporting concepts. Do not invent tiers.
 - Before the second half of a long answer: `python3 {{STATE_TOOL}} brief --topic <topic-id>` lists the topic's concepts
   by tier; start from the lowest prerequisite under `展开`.
@@ -85,6 +90,13 @@ JSON
    under `ready`). Register them first, then send them and stop and wait. Each question must be answerable from its own
    text (object, numbers, what is asked) and should test a causal step people get backwards, not a recitable definition.
    Ask after substantial explanations, not after every message.
+   - Beyond the forward example, cover at least one of: a counter-premise variant (change one condition: does the
+     conclusion survive?), a paired contrast that checks both sides (vanishing against exploding gradients, a boundary
+     with and without position t; one side alone does not verify the node), or formula to shape (pick the curve or the
+     limiting case). For a rearranged formula, write the matrix shapes first.
+   - The user says "skip" on an unverified node: offer one ten-second, single-step question first. If they decline
+     again, record it as `self_report` / `understood` (weak evidence, never a correct answer) and say in one line that
+     the node is not independently verified.
 
 <!-- example:ask -->
 ```bash

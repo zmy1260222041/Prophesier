@@ -789,7 +789,10 @@ def main():
                        help="read a Claude Code hook JSON from stdin and print additionalContext; never exits 2 (which would block the prompt)")
     brief.add_argument("--json", action="store_true", help="print the full record: text, matched aliases and tier items")
     brief.add_argument("--recent-hours", type=float, default=6, help="a topic updated within this many hours counts as in progress; 0 disables topic continuation")
-    brief.add_argument("--no-log", action="store_true", help="do not write to the briefs table")
+    brief.add_argument("--log", action="store_true",
+                       help="write this brief to the briefs table, as a hook does, so that a later `feedback A` can find "
+                            "its letter (a host without a hook needs this). Without --log or --hook the command is a preview")
+    brief.add_argument("--no-log", action="store_true", help="never write to the briefs table (overrides --log and --hook)")
     brief.set_defaults(handler=brief_command)
     feedback = commands.add_parser("feedback", help="the user's correction of a brief: you assumed I knew this, or you over-explained")
     feedback.add_argument("targets", nargs="+", metavar="CONCEPT", help="concept IDs, or letters like A from the 当已知 lines of a brief")
@@ -859,8 +862,10 @@ def main():
             raise        # a genuine bug: keep the traceback
         parser.exit(2, f"learning_state: {error}\n")
     if args.command == "brief":
-        # Log only briefs that were injected before an answer; a manual per-topic view would inflate the hit-rate denominator.
-        if result["text"] and not args.no_log and args.topic is None:
+        # Log only briefs that reach the model before an answer: hook mode, or --log from a host that fetches its own.
+        # A plain --prompt is a preview and --topic a lookup. Logging them would inflate the hit-rate denominator and
+        # could hand a later `feedback A` the letters of a brief the user never saw.
+        if result["text"] and (args.log or args.hook) and not args.no_log and args.topic is None:
             brief_layer.log(args.db.expanduser(), args.now, result)
         print_brief(args, result)
     elif result is not None:

@@ -166,13 +166,16 @@ def _topic_lines(db, now, active, mapping, histories, tiers):
             "SELECT id, label FROM nodes WHERE topic = ? AND position IS NOT NULL", (topic,)):
         state = estimate_mastery(histories.get((topic, node_id), ()), now)
         scored.append((state["assessed_at"] or "", node_id, label, state["status"]))
-    clear, stuck, elsewhere, due, blank = [], [], [], 0, 0
+    clear, stuck, unverified, elsewhere, due, blank = [], [], [], [], 0, 0
     # Newest answer first: the front of each list is the most relevant.
     for _, node_id, label, status in sorted(scored, reverse=True):
         if status == "verified":
             clear.append(_cut(label, 24))
         elif status in ("partial", "unclear"):
             stuck.append(_cut(label, 24))
+        elif status == "self_reported":
+            # "Got it" or a hinted answer is a record, only a weak one: it must not hide among the nodes with none.
+            unverified.append(_cut(label, 24))
         elif status == "review_due":
             due += 1
         else:
@@ -185,6 +188,8 @@ def _topic_lines(db, now, active, mapping, histories, tiers):
         lines.append("已清楚：" + _join(clear))
     if stuck:
         lines.append("还不清楚：" + _join(stuck))
+    if unverified:
+        lines.append("待验证（仅自报/有提示）：" + _join(unverified))
     if elsewhere:
         lines.append("本主题没有记录、但用到的概念在别的主题独立答对过：" + _join(elsewhere))
     rest = [f"待复查 {due} 个" if due else "", f"没有任何记录 {blank} 个" if blank else ""]
