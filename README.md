@@ -1,4 +1,4 @@
-# Project: Align
+# Prophesier
 
 **Aligning human cognitive speed with AI.**
 
@@ -47,7 +47,7 @@ An illustration of the intended difference (hand-written to show the design, **n
 ## 30-second quickstart
 
 ```bash
-git clone <repository-url> project-align && cd project-align
+git clone <repository-url> prophesier && cd prophesier
 python3 examples/quickstart.py
 ```
 

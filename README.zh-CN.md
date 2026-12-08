@@ -1,4 +1,4 @@
-# Project: Align
+# Prophesier
 
 **让人类认知速度对齐 AI。**
 
@@ -43,7 +43,7 @@ A 当已知：Softmax turns scores into probabilities that sum to 1（softmax-no
 ## 30 秒上手
 
 ```bash
-git clone <仓库地址> project-align && cd project-align
+git clone <仓库地址> prophesier && cd prophesier
 python3 examples/quickstart.py
 ```
 

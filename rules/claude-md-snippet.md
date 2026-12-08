@@ -1,4 +1,4 @@
-<!-- project-align: managed file written by `scripts/hook.py install --with-rules`. Edit it freely; `remove` leaves edited copies alone. Not using the installer? `python3 scripts/hook.py rules` prints the full rule with the local tool path filled in, ready to paste into CLAUDE.md or AGENTS.md. -->
+<!-- prophesier: managed file written by `scripts/hook.py install --with-rules`. Edit it freely; `remove` leaves edited copies alone. Not using the installer? `python3 scripts/hook.py rules` prints the full rule with the local tool path filled in, ready to paste into CLAUDE.md or AGENTS.md. -->
 # Dialogue learning loop
 
 A hook puts a block headed `学习状态清单（learning_state.py brief）` into your context before you answer. It comes from a

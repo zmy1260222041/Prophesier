@@ -1,6 +1,6 @@
-# Project: Align — Architecture
+# Prophesier — Architecture
 
-This document describes the design of **Project: Align** — built to align human cognitive speed with AI: what problem
+This document describes the design of **Prophesier** — built to align human cognitive speed with AI: what problem
 it addresses, how a turn flows through it, what it stores, how it decides, how it plugs into AI hosts, and what it
 deliberately does not do.
 

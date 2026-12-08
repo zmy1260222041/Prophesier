@@ -156,7 +156,7 @@ class ClaudeInstallerTest(TempDirTestCase):
         claude_md.write_text("# My own project notes\n")
         self.tool("install", "--with-rules")
         text = self.rule.read_text()
-        self.assertTrue(text.startswith("<!-- project-align: managed file"))
+        self.assertTrue(text.startswith("<!-- prophesier: managed file"))
         self.assertNotIn("{{", text)
         self.assertIn(f"python3 {STATE_TOOL} graph", text)
         self.assertIn(f"python3 {STATE_TOOL} feedback", text)
