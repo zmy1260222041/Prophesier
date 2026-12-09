@@ -19,7 +19,10 @@ Output is the format Antigravity documents for PreInvocation hooks:
 
     {"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}
 
-Nothing to say, or any error: `{}`. The exit code is always 0 so the user's message is never blocked.
+Nothing to say, or any error: `{}`. The exit code is always 0 so the user's message is never blocked, which
+also means a broken installation is silent; `python3 scripts/antigravity_hook.py doctor <folder>` finds it.
+The JSON is written with ASCII escapes, so it survives any stdout encoding, and a brief is logged only after it
+has been written out: one that never reached the model must not count as injected.
 Unlike the Claude Code hook, every injection here carries a short usage note: an injected system message
 exists to give instructions, and the note guarantees that the model knows how to use the brief even when
 the workspace rule did not load.
@@ -36,7 +39,6 @@ import json
 import os
 import re
 import shlex
-import sqlite3
 import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -169,66 +171,78 @@ def already_injected(conversation, digest, now):
 
 
 def read_brief(prompt, now):
-    """The brief text for this message, or "" when there is nothing to say (or no database). A non-empty brief is logged."""
+    """The brief for this message as (text, entry). text is "" when there is nothing to say (or no database);
+    entry is what `main` logs once the text has been written out, None when there is nothing to log."""
+    import sqlite3  # here, not at the top: a Python built without it must still answer `{}`
     from dialogue_learning import brief
     from dialogue_learning.state import default_db_path
 
     path = default_db_path()
     if not path.exists():
-        return ""
+        return "", None
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
         record = brief.generate(db, now, message=prompt)
-    if record["text"]:
-        brief.log(path, now, record)
-    return record["text"]
+    return record["text"], ((path, now, record) if record["text"] else None)
 
 
 def compose(payload, on_demand, now):
-    """The text to inject before this model call, or "" for nothing."""
+    """What to inject before this model call, as (text, entry): text is "" for nothing; entry is the brief to log once
+    the text is out (see read_brief)."""
     if payload.get("hookEventName") != "PreInvocation":
-        return ""
+        return "", None
     prompt = (payload.get("lastUserInput") or "").strip()
     if not prompt or prompt.startswith(NOT_A_MESSAGE):
-        return ""
+        return "", None
     conversation = str(payload.get("conversationId") or "")
     if on_demand:
         marker, wanted = marker_path(conversation), switch_requested(prompt)
         # Not enabled and this message does not ask for it: do nothing, not even a de-duplication record.
         if marker is None or not (wanted or marker.exists()):
-            return ""
+            return "", None
     if already_injected(conversation, hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16], now):
-        return ""
+        return "", None
     if not on_demand:
-        text = read_brief(prompt, now)
-        return f"{text}\n\n{USAGE}" if text else ""
+        text, entry = read_brief(prompt, now)
+        return (f"{text}\n\n{USAGE}", entry) if text else ("", None)
     if wanted is False:
         marker.unlink(missing_ok=True)
-        return STOPPED
+        return STOPPED, None
     if wanted:
         marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         marker.touch()
-        return "\n\n".join([STARTED, conversation_rules(), read_brief(prompt, now) or NOTHING_YET])
-    text = read_brief(prompt, now)
-    return f"{text}\n\n{USAGE}" if text else STILL_ON
+        text, entry = read_brief(prompt, now)
+        return "\n\n".join([STARTED, conversation_rules(), text or NOTHING_YET]), entry
+    text, entry = read_brief(prompt, now)
+    return (f"{text}\n\n{USAGE}", entry) if text else (STILL_ON, None)
 
 
 def main():
     if os.environ.get("DIALOGUE_LEARNING_BRIEF") == "0":
         return 0
-    output = "{}"
+    text, entry = "", None
     try:
         sys.path.insert(0, str(ROOT))
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
         if not isinstance(payload, dict):
             payload = {}
-        text = compose(payload, "--on-demand" in sys.argv[1:], datetime.now(timezone.utc).replace(microsecond=0))
-        if text:
-            output = json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}, ensure_ascii=False)
+        text, entry = compose(payload, "--on-demand" in sys.argv[1:], datetime.now(timezone.utc).replace(microsecond=0))
     except Exception:
-        pass
-    print(output)
+        text, entry = "", None
+    output = json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}) if text else "{}"
+    try:
+        sys.stdout.write(output + "\n")
+        sys.stdout.flush()
+    except Exception:
+        return 0
+    if entry is not None:
+        # Logged only now that the brief is out: one that never reached the model must not count as injected.
+        try:
+            from dialogue_learning import brief
+            brief.log(*entry)
+        except Exception:
+            pass
     return 0
 
 

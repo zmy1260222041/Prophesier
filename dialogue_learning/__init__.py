@@ -8,4 +8,5 @@ See ARCHITECTURE.md for how the modules fit together:
     belief    evidence attribution and the three explanation tiers (当已知 / 一句带过 / 展开)
     brief     retrieval + tiering + rendering of the short status block injected before the model writes
     backtest  first-independent-attempt extraction used by `measure` and by future calibration
+    doctor    environment checks for every entry point, and the installers' `doctor` subcommands
 """

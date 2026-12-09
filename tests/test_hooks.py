@@ -1,11 +1,14 @@
 """Hooks and installers: Claude Code UserPromptSubmit, Antigravity PreInvocation (always on and on demand)."""
 
+import io
 import json
+import os
 import shlex
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
@@ -23,6 +26,13 @@ def payload(prompt, conversation="c1", event="PreInvocation", **extra):
     """The PreInvocation input Antigravity documents: common fields plus invocationNum and initialNumSteps."""
     return json.dumps({"hookEventName": event, "conversationId": conversation, "lastUserInput": prompt,
                        "workspacePaths": ["/w"], "cwd": "/w", "invocationNum": 1, "initialNumSteps": 0, **extra})
+
+
+class ClosedPipe(io.StringIO):
+    """A stdout whose reader has gone away: every write fails the way a closed pipe does."""
+
+    def write(self, text):
+        raise BrokenPipeError("the reader has gone away")
 
 
 class ClaudeHookScriptTest(Base):
@@ -83,6 +93,33 @@ class ClaudeHookScriptTest(Base):
         broken = command.replace("claude_prompt_brief.py", "does_not_exist.py")
         failed = subprocess.run(broken, shell=True, input='{"prompt": "x"}', capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(failed.returncode, 0, "`|| true` turns the interpreter's exit code 2 into 0, which does not block")
+
+    def test_the_output_is_ascii_json_so_any_stdout_encoding_carries_it(self):
+        """Regression: with ensure_ascii=False a stdout that cannot encode Chinese (a Windows code page) lost the brief."""
+        observe(self.db_path, "t", "e1", [answer("softmax", "explain", "correct", "explained it")])
+        for encoding in ("utf-8", "cp1252", "ascii"):
+            with self.subTest(encoding=encoding):
+                result = self.hook('{"prompt": "what is softmax"}', {"PYTHONIOENCODING": encoding})
+                self.assertTrue(result.stdout.isascii(), result.stdout[:80])
+                self.assertIn("A 当已知：Softmax", json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 3)
+
+    def in_process(self, stdout):
+        import claude_prompt_brief
+        with mock.patch.dict(os.environ, {"DIALOGUE_LEARNING_DB": str(self.db_path)}), \
+                mock.patch("sys.stdin", io.StringIO('{"prompt": "what is softmax"}')), mock.patch("sys.stdout", stdout):
+            os.environ.pop("DIALOGUE_LEARNING_BRIEF", None)
+            return claude_prompt_brief.main()
+
+    def test_a_brief_that_could_not_be_written_out_is_not_logged(self):
+        """Regression: the brief was logged before it was printed, so a failed write still counted as injected."""
+        observe(self.db_path, "t", "e1", [answer("softmax", "explain", "correct", "explained it")])
+        self.assertEqual(self.in_process(ClosedPipe()), 0)
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 0, "nothing reached the model, nothing is counted")
+        delivered = io.StringIO()
+        self.assertEqual(self.in_process(delivered), 0)
+        self.assertIn("additionalContext", delivered.getvalue())
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 1)
 
 
 class ClaudeInstallerTest(TempDirTestCase):
@@ -210,6 +247,50 @@ class ClaudeInstallerTest(TempDirTestCase):
         self.assertNotIn("{{", result.stdout)
         self.assertIn(f"python3 {STATE_TOOL} observe", result.stdout)
 
+    def settings_with(self, *handlers):
+        self.settings.parent.mkdir(parents=True, exist_ok=True)
+        self.settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": list(handlers)}]}}))
+
+    @staticmethod
+    def handler(command):
+        return {"type": "command", "command": command, "timeout": 5}
+
+    def commands(self):
+        return [handler["command"] for group in self.groups() for handler in group["hooks"]]
+
+    def test_a_hook_left_by_another_python_or_a_moved_checkout_is_recognised_and_replaced(self):
+        """Regression: the hook was recognised by its whole command, so status said "not installed", remove could not
+        remove it, and install added a second one."""
+        stale = "/gone/python3 /old/checkout/hooks/claude_prompt_brief.py || true"
+        self.settings_with(self.handler(stale))
+        status = self.tool("status").stdout
+        self.assertIn("hook: installed", status)
+        self.assertIn("its Python no longer exists: /gone/python3", status)
+        self.assertIn("its script no longer exists: /old/checkout/hooks/claude_prompt_brief.py", status)
+        self.assertIn(f"replaced an earlier brief hook: {stale}", self.tool("install").stdout)
+        self.assertEqual(len(self.commands()), 1)
+        self.assertEqual(Path(shlex.split(self.commands()[0])[1]), CLAUDE_HOOK)
+        self.assertEqual(len(list(self.settings.parent.glob("settings.local.json.bak-*"))), 1)
+        self.assertNotIn("BROKEN", self.tool("status").stdout)
+
+    def test_duplicates_are_reported_collapsed_by_install_and_all_removed(self):
+        self.tool("install")
+        current = self.commands()[0]
+        twice = (self.handler(current), self.handler(f"python3 {shlex.quote(str(CLAUDE_HOOK))} || true"))
+        self.settings_with(*twice)
+        self.assertIn("installed 2 times, so every message gets 2 briefs", self.tool("status").stdout)
+        self.tool("install")
+        self.assertEqual(self.commands(), [current])
+        self.settings_with(*twice)
+        self.assertIn("2 registrations", self.tool("remove").stdout)
+        self.assertFalse(self.settings.exists())
+
+    def test_remove_takes_only_the_brief_hook_out_of_a_shared_group(self):
+        other = self.handler("echo hi")
+        self.settings_with(other, self.handler("/gone/python3 /old/hooks/claude_prompt_brief.py || true"))
+        self.tool("remove")
+        self.assertEqual(self.groups(), [{"hooks": [other]}])
+
 
 class AntigravityHookScriptTest(Base):
     def setUp(self):
@@ -293,6 +374,30 @@ class AntigravityHookScriptTest(Base):
         self.assertTrue(body.lstrip().startswith("# Dialogue learning loop"))
         self.assertNotIn("trigger:", body)
         self.assertEqual(antigravity_brief.strip_frontmatter("no frontmatter"), "no frontmatter")
+
+    def test_the_output_is_ascii_json_so_any_stdout_encoding_carries_it(self):
+        result = self.hook(payload("what is softmax"), {"PYTHONIOENCODING": "cp1252"})
+        self.assertTrue(result.stdout.isascii(), result.stdout[:80])
+        self.assertIn("A 当已知：Softmax", self.injected(result))
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 1)
+
+    def in_process(self, message, stdout):
+        with mock.patch.dict(os.environ, {"DIALOGUE_LEARNING_DB": str(self.db_path)}), \
+                mock.patch.object(antigravity_brief, "STATE", self.state), \
+                mock.patch.object(antigravity_brief, "ENABLED", self.dir / "antigravity-enabled"), \
+                mock.patch("sys.argv", ["antigravity_brief.py"]), \
+                mock.patch("sys.stdin", io.StringIO(payload(message))), mock.patch("sys.stdout", stdout):
+            os.environ.pop("DIALOGUE_LEARNING_BRIEF", None)
+            return antigravity_brief.main()
+
+    def test_a_brief_that_could_not_be_written_out_is_not_logged(self):
+        """Regression: the brief was logged before it was printed, so a failed write still counted as injected."""
+        self.assertEqual(self.in_process("what is softmax", ClosedPipe()), 0)
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 0, "nothing reached the model, nothing is counted")
+        delivered = io.StringIO()
+        self.assertEqual(self.in_process("what is cross-entropy", delivered), 0)
+        self.assertIn("injectSteps", delivered.getvalue())
+        self.assertEqual(self.rows("SELECT count(*) FROM briefs")[0][0], 1)
 
 
 class AntigravityOnDemandTest(Base):
@@ -520,6 +625,18 @@ class AntigravityInstallerTest(TempDirTestCase):
         self.tool("install")
         self.assertIn("not created yet", self.tool("status"))
         self.assertFalse((self.dir / "state.sqlite3").exists())
+
+    def test_a_hook_registered_from_elsewhere_is_recognised_and_replaced(self):
+        """Regression: status compared whole commands, so a hook from a moved checkout read as "not installed"."""
+        stale = "/gone/python3 /old/checkout/hooks/antigravity_brief.py --on-demand || true"
+        self.hooks.parent.mkdir()
+        self.hooks.write_text(json.dumps({"dialogue-learning": {"PreInvocation": [{"type": "command", "command": stale}]}}))
+        status = self.tool("status")
+        self.assertIn("installed (on demand", status)
+        self.assertIn("its Python no longer exists: /gone/python3", status)
+        self.assertIn(f"replaced an earlier hook command: {stale}", self.tool("install", "--on-demand"))
+        self.assertEqual(Path(self.command_parts()[1]), ANTIGRAVITY_HOOK)
+        self.assertNotIn("BROKEN", self.tool("status"))
 
 
 class RuleTemplateTest(unittest.TestCase):

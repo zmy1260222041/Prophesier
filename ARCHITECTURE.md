@@ -426,10 +426,11 @@ the model what to do with it. This section records the contracts the hooks were 
 | --- | --- |
 | Registered in | `<workspace>/.claude/settings.local.json` (`scripts/hook.py install`) |
 | Input (stdin) | JSON with `prompt`, `cwd`, `session_id`, `hook_event_name`, ... |
-| Output (stdout) | `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "<brief>"}}` |
+| Output (stdout) | `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "<brief>"}}`, as ASCII JSON (Chinese as `\uXXXX` escapes), so a stdout that cannot encode Chinese still carries it |
 | Exit code | **Always 0.** Exit code 2 blocks the user's message. |
-| Silent when | the prompt is empty or a slash-command echo; the database does not exist; there is nothing to say; **any** exception |
+| Silent when | the prompt is empty or a slash-command echo; the database does not exist; there is nothing to say; this Python has no `sqlite3` module; **any** exception |
 | Command | `<python> <repo>/hooks/claude_prompt_brief.py \|\| true`, timeout 5 s |
+| Recognised by | the script name `claude_prompt_brief.py` in the command, not the whole command, so `status`, `remove` and a repeated `install` also find an entry left by another Python or a moved checkout; `install` keeps exactly one |
 | Rules | `.claude/rules/dialogue-learning.md` (`install --with-rules`), loaded by Claude Code on its own; `CLAUDE.md` is never touched |
 
 The brief is injected **verbatim and facts-only**. Usage instructions live in the rule file, not in the injection:
@@ -438,6 +439,15 @@ right place for instructions.
 
 The `|| true` is load-bearing: if the interpreter or script is missing, the shell would otherwise report a non-zero
 status, and status 2 blocks the prompt.
+
+The brief is written out first and logged only afterwards. A brief that never reached the model (stdout closed, the
+host gone) must not appear in the `briefs` log, because `measure` counts the log and `feedback A` resolves a letter
+against the latest logged brief. Both hooks follow this order.
+
+Because a failing hook is silent by design, the installers carry a separate check: `scripts/hook.py doctor <folder>`
+(and `scripts/antigravity_hook.py doctor <folder>`) checks the Python, its SQLite and the database, then runs every
+registered command once through `sh -c`, as the host would, against a database and a state file in a temporary folder,
+and prints a fix for each problem. `install` itself refuses to register a hook that its Python could not run.
 
 Two adoption details live outside the code. **Permission prompts:** Claude Code asks before it runs each
 `learning_state.py` command unless an allow rule covers it, and a loop that needs several calls per turn is tedious
@@ -452,9 +462,10 @@ editing your permissions for you. **Absolute paths:** the files an installer wri
 | Registered in | `<workspace>/.agents/hooks.json` (`scripts/antigravity_hook.py install`), key `dialogue-learning` |
 | Fires | **before every model invocation**, i.e. once per tool use within a turn, not once per user message |
 | Input (stdin) | JSON with `hookEventName`, `conversationId`, `lastUserInput`, `workspacePaths`, `cwd`, `invocationNum`, `initialNumSteps` |
-| Output (stdout) | `{"injectSteps": [{"systemMessage": {"systemMessage": "<text>"}}]}`, or `{}` for nothing |
+| Output (stdout) | `{"injectSteps": [{"systemMessage": {"systemMessage": "<text>"}}]}`, or `{}` for nothing; ASCII JSON, as in 5.1 |
 | Exit code | Always 0 |
 | Command | `<python> <repo>/hooks/antigravity_brief.py [--on-demand] \|\| true`, timeout 10 s |
+| Recognised by | the `dialogue-learning` key: whatever command is registered under it, from any Python or checkout, is reported by `status` and replaced by `install` |
 
 Because the hook fires several times per turn, it **injects each message once**: it keeps
 `antigravity-brief-state.json` (conversation → `{digest, at}`; a 30-minute window; the 50 most recent conversations).
@@ -496,7 +507,12 @@ No hook is shipped for them, but the loop does not need one:
 | --- | --- |
 | Database does not exist (cold start) | Hooks stay silent. The strictly read-only commands (`brief`, `measure`, `concepts search\|show\|export`) exit 2 with `database does not exist` and create nothing. `topics`, `show`, `history` and every write command (`graph`, ...) create it. |
 | Extension tables missing | Treated as an empty store. |
-| Database locked or corrupt | The hook swallows the error and prints nothing. The briefs log write is best effort (1 s timeout). |
+| Database locked or corrupt | The hook swallows the error and prints nothing. The briefs log write is best effort (1 s timeout). `learning_state.py` exits 2 with a message that names the file and says how to move it aside or point `DIALOGUE_LEARNING_DB` elsewhere; the file is never changed. |
+| Data folder not writable | `learning_state.py` exits 2 naming the folder and the way out (make it writable, or point `--db` / `DIALOGUE_LEARNING_DB` elsewhere); `doctor` reports the same before anything has been written. |
+| Python without `sqlite3`, SQLite older than 3.24 | Hooks stay silent. Every entry point (`learning_state.py`, both installers, the quickstart) calls `dialogue_learning.doctor.require()` before it imports `sqlite3` and exits with what is missing and how to install it, not with a traceback; `install` registers nothing. |
+| Writing the hook's output fails | Nothing is logged (section 5.1): only briefs that were written out count. |
+| Hook registered by another Python, or from a checkout that moved | `status` shows the command, marks it `BROKEN` when its Python or script is gone, and `install` replaces it in place. |
+| A hook fails for any other reason | Silent by design; `doctor` (section 5.1) finds it and prints the fix. |
 | Malformed hook input | Silent, exit 0. |
 | `brief --hook` fails | Exits 0 as well; exit code 2 would block the prompt. Outside hook mode a failure exits 2 with a message. |
 | Stale write from an agent working on old context | Refused with the current revision in the message. |
@@ -665,7 +681,7 @@ the only one that measures what the project is *for*.
 
 ## 9. Testing
 
-`python3 -m unittest discover -s tests -v` runs about 200 tests in 20 to 60 seconds (depending on the interpreter), with no network, no skipped
+`python3 -m unittest discover -s tests -v` runs about 240 tests in 20 to 60 seconds (depending on the interpreter), with no network, no skipped
 tests, no database snapshot and no dependency on the date it runs on (all times are relative). Every subprocess runs
 with a throw-away `HOME` and without any `DIALOGUE_LEARNING_*` variable, so no test can reach a real state directory.
 
@@ -674,12 +690,15 @@ with a throw-away `HOME` and without any `DIALOGUE_LEARNING_*` variable, so no t
 | `test_state.py` | schema compatibility (version stays 2, baseline columns, v1 migration, read commands never create or modify), graph validation and revisions, the ask/observe state machine and status derivation, `show` semantics, the memory model, the backtest, default paths, hook-mode exit codes |
 | `test_concepts.py` | alias normalisation and boundaries, generic-alias rejection, the Q-matrix, strict mode, revisions, merge, export/import round trips, retired mappings, the alias-harvesting flow |
 | `test_brief.py` | tier rules (including the same-second tie), evidence attribution, brief rendering and caps, the log, letters, feedback, `measure` |
-| `test_hooks.py` | both hooks (silence, exit codes, once-per-message, both modes, switch phrases) and both installers (idempotent, backups, `--with-rules` never touching `CLAUDE.md`, installed commands executed through `sh -c`) |
+| `test_hooks.py` | both hooks (silence, exit codes, once-per-message, both modes, switch phrases, ASCII output under any stdout encoding, no log entry for a brief that could not be written out) and both installers (idempotent, backups, `--with-rules` never touching `CLAUDE.md`, installed commands executed through `sh -c`, stale and duplicate registrations found and replaced) |
+| `test_doctor.py` | a Python without `sqlite3` (simulated on `PYTHONPATH`) and an old SQLite: readable messages from every entry point, installers that refuse, silent hooks; the damaged-database and unwritable-folder messages; `doctor` passing a healthy install of either host without touching the real database, and catching a missing hook, a vanished interpreter and an interpreter without `sqlite3` |
 | `test_conversation_stats.py` | turn statistics, the `--since` timezone fix, `--all-sessions` for a pre-install baseline, wrong folders being errors rather than silent zeros |
 | `test_cold_start_e2e.py` | the rule files' own examples run verbatim on an empty database; every command and flag the rules mention exists in the CLI; the real hook driven from silent to personalised to flipped by one letter; evidence following a concept into a new topic; the quickstart leaving no trace |
 | `test_docs.py` | every script the docs tell you to run exists, relative links and anchors resolve, the README's example brief is what the quickstart really prints, both READMEs show the same commands |
 
 The suite also passes on Python 3.9, 3.13 and 3.14. As a sanity check on the tests themselves, each of the fixed
 bugs and safety properties above (tie-breaking, the naive `--since`, self-report promotion, exit codes, `|| true`,
-read-only commands, review expiry, a typo in a rule example) was re-introduced in a scratch copy and the suite
-failed every time.
+read-only commands, review expiry, a typo in a rule example; logging a brief before writing it out, non-ASCII hook
+output, recognising a hook by its whole command, an entry point or installer that skips the environment check, a
+corruption message without the file, a `doctor` that never runs the hook) was re-introduced in a scratch copy and the
+suite failed every time.

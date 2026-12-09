@@ -73,9 +73,15 @@ python3 scripts/hook.py rules >> ~/path/to/workspace/AGENTS.md
 
 ```bash
 python3 scripts/hook.py status ~/path/to/workspace            # 钩子、规则文件、数据库
+python3 scripts/hook.py doctor ~/path/to/workspace            # 全面检查并试跑一次钩子，每个问题附修法
+python3 scripts/antigravity_hook.py doctor ~/path/to/workspace   # Antigravity 版
 python3 learning_state.py brief --prompt "softmax 是什么"        # 这条消息会得到什么清单
 python3 learning_state.py measure                             # 注入了几次、当作已知几个、被纠正几次
 ```
+
+钩子从不拦消息，所以它出错时一声不吭，对话里只是没有清单。`doctor` 负责把这种问题找出来：它检查 Python、SQLite 和数据库，
+再像宿主那样把登记的钩子对着一个临时数据库跑一次，每个问题都打印修法（有问题时退出码为 1）。挪了这个仓库的位置，
+或者删掉了当初安装钩子的那个 Python，就再运行一次 `install`：它会替换旧条目，不会再加一条。
 
 刚装好时，后两条会回答 `database does not exist`：这是正常的，因为还没有写过任何东西，而库里有内容之前钩子一直静默。
 想先亲眼看看钩子本身在工作，可以把它指向一个装了演示概念的临时数据库：
@@ -154,7 +160,7 @@ flowchart LR
 ```text
 learning_state.py            命令行（graph、ask、observe、feedback、brief、show、concepts、measure ……）
 learning_mastery.py          节点状态和 FSRS 形状的记忆模型
-dialogue_learning/           schema、state、concepts、belief（分档）、brief、backtest
+dialogue_learning/           schema、state、concepts、belief（分档）、brief、backtest、doctor（环境检查）
 hooks/                       claude_prompt_brief.py、antigravity_brief.py
 scripts/                     hook.py、antigravity_hook.py（安装器）、conversation_stats.py
 rules/                       learning-loop.md（通用）、claude-md-snippet.md、antigravity-rule.md
@@ -174,6 +180,10 @@ python3 examples/quickstart.py                # 端到端跑一遍循环，自�
 ```
 
 在 Python 3.9、3.13、3.14（macOS）上测过。钩子命令假定 POSIX shell；Windows 没有测过。
+
+环境要求：Python 3.9 或更新，带 `sqlite3` 模块，所用 SQLite 为 3.24 或更新。不需要数据库服务器：SQLite 是 Python 自带的库，
+python.org 安装包、Homebrew 和大多数 Linux 发行版的 Python 都带着够新的版本。缺了什么，每个入口都会说清缺什么、怎么补，
+不会直接甩出一段报错栈；`install` 也不会登记一个跑不起来的钩子。
 
 ## 隐私
 

@@ -28,6 +28,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from dialogue_learning.doctor import require  # noqa: E402  (standard library only)
+
 TOOL = ROOT / "learning_state.py"
 CONCEPTS = json.loads((ROOT / "examples" / "demo_concepts.json").read_text(encoding="utf-8"))
 
@@ -104,6 +107,7 @@ def main():
     parser = argparse.ArgumentParser(description="Zero-side-effect walkthrough of the learning-state loop")
     parser.add_argument("--keep", action="store_true", help="keep the temporary database and print its path")
     args = parser.parse_args()
+    require()   # a Python without sqlite3, or with an old SQLite, gets the fix instead of a failure halfway through
     folder = tempfile.mkdtemp(prefix="dialogue-learning-quickstart-")
     try:
         demo = Demo(folder)

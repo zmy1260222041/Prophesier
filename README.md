@@ -79,9 +79,17 @@ Check what is installed and what the state holds:
 
 ```bash
 python3 scripts/hook.py status ~/path/to/workspace       # hook, rule file, database
+python3 scripts/hook.py doctor ~/path/to/workspace       # check everything and test-run the hook; prints a fix per problem
+python3 scripts/antigravity_hook.py doctor ~/path/to/workspace   # the same for Antigravity
 python3 learning_state.py brief --prompt "what is softmax"   # what the hook would inject for a message
 python3 learning_state.py measure                        # briefs injected, concepts assumed known, corrections
 ```
+
+The hooks never block a message, so when one fails it says nothing and the chat simply has no brief. `doctor` is where
+that shows: it checks Python, SQLite and the database, then runs the registered hook once against a throw-away
+database the way the host would, and prints a fix for every problem (exit code 1 when there is one). If you move this
+checkout or remove the Python that installed the hook, run `install` again: it replaces the old entry instead of
+adding a second one.
 
 On a fresh install the last two answer `database does not exist`: expected, because nothing has been written yet and
 the hook is silent until something has. To watch the hook itself work first, point it at a scratch database seeded
@@ -175,7 +183,7 @@ be out of date. Details and caveats are in [ARCHITECTURE.md, section 7](ARCHITEC
 ```text
 learning_state.py            the CLI (graph, ask, observe, feedback, brief, show, concepts, measure, ...)
 learning_mastery.py          node status and the FSRS-shaped memory model
-dialogue_learning/           schema, state, concepts, belief (tiers), brief, backtest
+dialogue_learning/           schema, state, concepts, belief (tiers), brief, backtest, doctor (environment checks)
 hooks/                       claude_prompt_brief.py, antigravity_brief.py
 scripts/                     hook.py, antigravity_hook.py (installers), conversation_stats.py
 rules/                       learning-loop.md (host-agnostic), claude-md-snippet.md, antigravity-rule.md
@@ -196,6 +204,11 @@ python3 examples/quickstart.py                # the loop end to end, self-checki
 ```
 
 Tested on Python 3.9, 3.13 and 3.14 (macOS). POSIX shells are assumed by the hook commands; Windows is untested.
+
+Requirements: Python 3.9 or newer with its `sqlite3` module, using SQLite 3.24 or newer. No database server is
+involved: SQLite is a library that ships inside Python, and the python.org installers, Homebrew and most Linux
+packages include a recent one. If something is missing, every entry point says what and how to fix it instead of
+failing with a traceback, and `install` refuses to register a hook that could not run.
 
 ## Privacy
 

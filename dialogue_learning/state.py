@@ -6,7 +6,6 @@ circular import: `learning_state.py` is the entry point and needs `brief`, `brie
 
 import json
 import os
-import sqlite3
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
@@ -30,6 +29,12 @@ def database_summary(path=None):
     if not path.exists():
         return (f"{path}: not created yet. The first write command (`topics`, `graph`, ...) creates it, "
                 "and the hook stays silent until then.")
+    try:
+        # Imported here, not at the top: the installers and `doctor` import this module and must work, and explain,
+        # on a Python that was built without SQLite.
+        import sqlite3
+    except ImportError:
+        return f"{path}: cannot be read by this Python (it has no sqlite3 module; run `doctor` for the fix)"
     try:
         with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)) as db:
             def count(table):

@@ -29,17 +29,24 @@ import argparse
 import difflib
 import json
 import re
-import sqlite3
 import sys
 from contextlib import closing
 from datetime import datetime, timezone
-from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-from learning_mastery import EVIDENCE_STATUSES, OBSERVATION_OUTCOMES, estimate_mastery, observation_status
-from dialogue_learning import backtest, belief, brief as brief_layer, concepts as concept_layer
-from dialogue_learning.schema import ensure_extension, has_extension
-from dialogue_learning.state import default_db_path, evidence_by_node, get_topic, open_round, timestamp
+from dialogue_learning.doctor import damaged_database, require
+
+# Before anything that needs Python 3.9+ (graphlib) or SQLite: a missing dependency ends in a sentence that says what
+# to install, not in a traceback.
+require()
+
+import sqlite3  # noqa: E402
+from graphlib import CycleError, TopologicalSorter  # noqa: E402
+
+from learning_mastery import EVIDENCE_STATUSES, OBSERVATION_OUTCOMES, estimate_mastery, observation_status  # noqa: E402
+from dialogue_learning import backtest, belief, brief as brief_layer, concepts as concept_layer  # noqa: E402
+from dialogue_learning.schema import ensure_extension, has_extension  # noqa: E402
+from dialogue_learning.state import default_db_path, evidence_by_node, get_topic, open_round, timestamp  # noqa: E402
 
 
 # Display labels for node statuses. They are part of the `show` JSON that presentation layers render.
@@ -106,6 +113,23 @@ CREATE VIEW IF NOT EXISTS current_nodes AS
 PRAGMA user_version = 2;
 COMMIT;
 """
+
+
+def explain(error, path):
+    """The message for a failed command. When the database file itself is the problem, name the file and the way out."""
+    text = str(error)
+    if isinstance(error, PermissionError) and error.filename and Path(error.filename) in (path, *path.parents):
+        return (f"{error.filename} is not writable, so {path} cannot be created there. Make it writable, or point --db "
+                "(or $DIALOGUE_LEARNING_DB) at a file in a folder you can write to.")
+    if isinstance(error, sqlite3.DatabaseError) and ("not a database" in text or "malformed" in text):
+        return damaged_database(path, text)
+    if isinstance(error, sqlite3.OperationalError):
+        if "unable to open" in text:
+            return (f"{text}: {path}. Check that its folder exists and that you can write to it, or point --db "
+                    "(or $DIALOGUE_LEARNING_DB) at another file.")
+        if "locked" in text:
+            return f"{text}: {path}. Another program is writing to it; try again in a moment."
+    return text
 
 
 def migrate(db):
@@ -860,7 +884,7 @@ def main():
             sys.exit(0)  # a hook must never block the user's message, and exit code 2 does exactly that
         if not isinstance(error, (OSError, ValueError, sqlite3.Error)):
             raise        # a genuine bug: keep the traceback
-        parser.exit(2, f"learning_state: {error}\n")
+        parser.exit(2, f"learning_state: {explain(error, args.db.expanduser())}\n")
     if args.command == "brief":
         # Log only briefs that reach the model before an answer: hook mode, or --log from a host that fetches its own.
         # A plain --prompt is a preview and --topic a lookup. Logging them would inflate the hit-rate denominator and
