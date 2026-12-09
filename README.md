@@ -1,24 +1,58 @@
-# Prophesier
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+    <img alt="Prophesier: aligning human cognitive speed with AI" src=".github/assets/banner-light.svg" width="760">
+  </picture>
+</p>
 
-**Aligning human cognitive speed with AI.**
+<p align="center">
+  <strong>Your AI explains what you are shaky on, glosses what is new to you, and skips what you have already shown you know.</strong>
+</p>
 
-[简体中文](README.zh-CN.md) · [Architecture](ARCHITECTURE.md) · MIT licence · Python 3.9+, standard library only
+<p align="center">
+  <a href="#30-second-quickstart">Quickstart</a> ·
+  <a href="#install-it-where-you-chat">Install</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="ARCHITECTURE.md">Architecture</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
+<p align="center">
+  <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-2ea44f">
+  <img alt="State in a local SQLite file" src="https://img.shields.io/badge/state-local%20SQLite-003B57?logo=sqlite&logoColor=white">
+  <img alt="Hooks for Claude Code and Antigravity" src="https://img.shields.io/badge/hooks-Claude%20Code%20%7C%20Antigravity-7048e8">
+  <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue">
+</p>
+
+Prophesier keeps a small local record of what you have **shown** you understand. Before your AI assistant writes a
+reply, a hook tells the model how deep to go on each concept in your message: skip what you know, explain from scratch
+what you were shaky on, and give one plain sentence for the rest. When it guesses wrong, you correct it with one letter.
+
+Most AI tutors decide **what lesson comes next**. Prophesier decides **how deeply each prerequisite is explained inside
+a single answer**, in the chats you already have: Claude Code, Antigravity, or any agent that can run a shell command.
+
+- **Depth per concept, decided per message.** Three tiers, `当已知` (known), `一句带过` (gloss) and `展开` (expand),
+  chosen concept by concept from what you have shown.
+- **Evidence, not self-report.** Only an independent, correct explanation or application makes a concept known. "Got
+  it", or a right answer after a hint, does not. Known concepts fade on an FSRS-6-shaped curve and come back for review.
+- **One-letter corrections.** Each reply ends by listing, with letters, what it assumed you know. Reply `A 不懂` ("A:
+  don't get it") and A is explained in full from the next brief on.
+- **Local and dependency-free.** The Python standard library and one SQLite file in your home folder. No network, no
+  telemetry, no daemon.
+- **Never in the way.** The hooks never block a message, and `doctor` tells you when something is off and how to fix it.
+
+> [!NOTE]
 > **Experimental lightweight middleware / reference architecture for cognitive-state-driven AI explanations.**
-> Built to align human cognitive speed with AI: it makes an AI assistant explain a concept *deeply* when you are shaky on it, *briefly* when it has no record, and
-> *not at all* when you have already shown you know it, inside the chats you already have. Its effect on real
-> learning or conversation efficiency **has not been measured**; read it as a design that is tested to behave as
-> described, not as a result.
-
-Most AI tutors decide **what lesson comes next**. This harness decides **how deeply each prerequisite is explained
-inside a single answer**, using a small local record of what *you* have demonstrated, and lets you correct it with
-one letter.
+> About 240 tests pin down the behaviour described here, but its effect on real learning or conversation efficiency
+> **has not been measured**. Read it as a tested design, not as a result.
 
 ## What happens in a turn
 
-You ask: *"skip connection 和 softmax 在 transformer 里怎么配合"*. Earlier you answered a softmax question correctly
-on your own, and gave a half-right answer on residual connections. A hook puts this in front of the model before it
-writes (this is real output, produced by [`examples/quickstart.py`](examples/quickstart.py)):
+You ask: *"skip connection 和 softmax 在 transformer 里怎么配合"* (how do skip connections and softmax work together
+in a transformer?). Earlier you answered a softmax question correctly on your own, and gave a half-right answer on
+residual connections. A hook puts this in front of the model before it writes. It is real output, produced by
+[`examples/quickstart.py`](examples/quickstart.py):
 
 ```text
 学习状态清单（learning_state.py brief）
@@ -27,36 +61,37 @@ writes (this is real output, produced by [`examples/quickstart.py`](examples/qui
 A 当已知：Softmax turns scores into probabilities that sum to 1（softmax-normalize）——12-01 独立答对
 ```
 
-The three tiers (the words are literal tokens the rules refer to):
+The three tiers (the Chinese words are literal tokens that the rules refer to):
 
-| Tier | Meaning | What the model is told to do |
+| Tier | When | What the model is told to do |
 | --- | --- | --- |
-| `当已知` (known) | You answered independently and correctly, recently | Assume it. Do not explain it. List it, with a letter, in an assumptions line. |
-| `一句带过` (gloss) | No record, or only weak evidence (a claim, an assisted answer, an expired verification) | One plain sentence, then move on. |
-| `展开` (expand) | Your latest evidence is negative, or you said you did not get it | Explain from first principles: problem, bottleneck, mechanism, worked example. |
+| `当已知` known | You answered independently and correctly, recently | Assume it. Do not explain it. List it, with a letter, in an assumptions line. |
+| `一句带过` gloss | No record, or only weak evidence (a claim, an assisted answer, an expired verification) | One plain sentence, then move on. |
+| `展开` expand | Your latest evidence is negative, or you said you did not get it | Explain from first principles: the problem, the bottleneck, the mechanism, a worked example. |
 
-An illustration of the intended difference (hand-written to show the design, **not recorded model output**):
+What that is meant to change (an illustration written by hand to show the design, **not recorded model output**):
 
 | | Without a brief | With the brief above |
 | --- | --- | --- |
 | Softmax | Re-explained in a paragraph | Used as "the attention weights (softmax)", not re-explained |
 | Residual connection | One sentence | Gets the words: the problem (deep stacks), the bottleneck with numbers, the mechanism, a worked example |
-| End of reply | nothing | `本轮当作已知：A Softmax。哪个不懂回字母。` |
-| You reply "A 不懂" | the model apologises and re-explains, then forgets | `feedback A` is recorded: softmax is `展开` on the **next** brief |
+| End of reply | Nothing | `本轮当作已知：A Softmax。哪个不懂回字母。` (assumed known this turn: A Softmax; reply with a letter if not) |
+| You reply "A 不懂" | The model apologises, re-explains, then forgets | `feedback A` is recorded: softmax is `展开` in the **next** brief |
 
 ## 30-second quickstart
 
 ```bash
-git clone <repository-url> prophesier && cd prophesier
+git clone https://github.com/zmy1260222041/prophesier.git && cd prophesier
 python3 examples/quickstart.py
 ```
 
-That runs the entire cycle on an **empty temporary database** in about a second and touches nothing else: it builds
-a topic graph with inline concepts, records one strong and one weak answer, shows the brief above, flips softmax to
-`展开` with a one-letter reply, and prints the counters. It checks its own results and exits non-zero if the engine
-ever stops behaving this way. (`--keep` leaves the temporary database for you to explore.)
+All you need is Python 3.9 or newer; there is nothing to `pip install`. The quickstart runs the whole cycle on an
+**empty temporary database** in about a second and touches nothing else: it builds a topic graph with inline concepts,
+records one strong and one weak answer, shows the brief above, flips softmax to `展开` with a one-letter reply, and
+prints the counters. It checks its own results and exits non-zero if the engine ever stops behaving this way.
+(`--keep` leaves the temporary database for you to explore.)
 
-Then install it into a workspace where you use an AI assistant:
+## Install it where you chat
 
 ```bash
 # Claude Code: the hook, plus the rule file that teaches the model to use and update the state
@@ -69,13 +104,21 @@ python3 scripts/antigravity_hook.py install ~/path/to/workspace --on-demand
 
 # Any other agent (Cursor, Codex, ...): print the host-agnostic rule with the tool path filled in
 python3 scripts/hook.py rules >> ~/path/to/workspace/AGENTS.md
+
+# Undo, for Claude Code and for Antigravity
+python3 scripts/hook.py remove ~/path/to/workspace
+python3 scripts/antigravity_hook.py remove ~/path/to/workspace
 ```
 
-`--with-rules` writes `.claude/rules/dialogue-learning.md`; your `CLAUDE.md` is never touched, an existing different
-rule file is backed up first, and `remove` deletes the file only while it is unedited. Everything is scoped to that one
-workspace and is undone with `python3 scripts/hook.py remove ~/path/to/workspace`.
+Everything is scoped to the one workspace you name. `--with-rules` writes `.claude/rules/dialogue-learning.md`; your
+`CLAUDE.md` is never touched, an existing different rule file is backed up first, and `remove` deletes the file only
+while it is unedited. Install the rule file: it is what makes the model write evidence back, and it matters more than
+any other setting (see [the next question](#does-it-work-out-of-the-box-from-an-empty-database)).
 
-Check what is installed and what the state holds:
+Expect Claude Code to ask permission the first few times the model runs a `learning_state.py` command;
+`install --with-rules` prints an allow rule you can add so it stops asking.
+
+## Check that it works
 
 ```bash
 python3 scripts/hook.py status ~/path/to/workspace       # hook, rule file, database
@@ -86,22 +129,53 @@ python3 learning_state.py measure                        # briefs injected, conc
 ```
 
 The hooks never block a message, so when one fails it says nothing and the chat simply has no brief. `doctor` is where
-that shows: it checks Python, SQLite and the database, then runs the registered hook once against a throw-away
-database the way the host would, and prints a fix for every problem (exit code 1 when there is one). If you move this
-checkout or remove the Python that installed the hook, run `install` again: it replaces the old entry instead of
+that shows. It checks Python, SQLite and the database, then runs the registered hook once against a throw-away
+database the way the host would, and prints a fix for every problem (exit code 1 when there is one). Here it catches a
+hook whose Python was uninstalled (paths shortened):
+
+```text
+$ python3 scripts/hook.py doctor ~/path/to/workspace
+Python (/opt/miniconda3/bin/python3)
+  ok       Python 3.13.13 with SQLite 3.51.2
+State database
+  ok       ~/.local/share/dialogue-learning/state.sqlite3: 0 topics, 10 concepts, 0 briefs logged; integrity check passed
+Claude Code hook (~/path/to/workspace/.claude/settings.local.json)
+  PROBLEM  /usr/local/bin/python3.11 ~/prophesier/hooks/claude_prompt_brief.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/prophesier/scripts/hook.py install ~/path/to/workspace
+  ok       ~/path/to/workspace/.claude/rules/dialogue-learning.md: installed and up to date
+
+1 problem(s) found; each PROBLEM line says how to fix it.
+```
+
+Running `install` again is always safe: it replaces an entry left by a moved checkout or another Python instead of
 adding a second one.
 
-On a fresh install the last two answer `database does not exist`: expected, because nothing has been written yet and
-the hook is silent until something has. To watch the hook itself work first, point it at a scratch database seeded
-with the demo concepts:
+On a fresh install, `brief` and `measure` answer `database does not exist`. That is expected: nothing has been written
+yet, and the hook stays silent until something has. To watch the hook itself work first, point it at a scratch
+database seeded with the demo concepts:
 
 ```bash
 DIALOGUE_LEARNING_DB=/tmp/demo.sqlite3 python3 learning_state.py concepts add --input examples/demo_concepts.json
 echo '{"prompt": "what is softmax"}' | DIALOGUE_LEARNING_DB=/tmp/demo.sqlite3 python3 hooks/claude_prompt_brief.py
 ```
 
-Expect Claude Code to ask permission the first few times the model runs a `learning_state.py` command;
-`install --with-rules` prints an allow rule you can add so it stops asking.
+## How it works
+
+```mermaid
+flowchart LR
+    A["You send a message"] --> B["Hook: brief (read-only)"]
+    B --> C["Model reads the brief, answers by tier,<br/>ends with: 本轮当作已知 A ..."]
+    C --> D["You: 'A 不懂'<br/>or answer a check question"]
+    D --> E["feedback / observe write evidence"]
+    E --> F[("SQLite state")]
+    F --> B
+    C -.->|"graph / ask (after the first paragraph)"| F
+```
+
+Evidence rules in one paragraph: only an *independent, correct* explanation, application or transfer makes a node
+`verified`; "got it", or a right answer after a hint, is weak evidence. A verified node decays on an FSRS-6-shaped
+curve and becomes `review_due`. A wrong answer blames only the node's *primary* concept. Your own feedback is
+evidence too, and the latest evidence wins. The details, the data model, the host protocols and an honest list of
+limitations are in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 ## Does it work out of the box from an empty database?
 
@@ -126,26 +200,7 @@ Expect Claude Code to ask permission the first few times the model runs a `learn
   generic ML concepts with English and Chinese aliases, so questions about them match from the first message (as
   glosses, until you have shown something).
 
-## How it works, briefly
-
-```mermaid
-flowchart LR
-    A["You send a message"] --> B["Hook: brief (read-only)"]
-    B --> C["Model reads the brief, answers by tier,<br/>ends with: 本轮当作已知 A ..."]
-    C --> D["You: 'A 不懂'<br/>or answer a check question"]
-    D --> E["feedback / observe write evidence"]
-    E --> F[("SQLite state")]
-    F --> B
-    C -.->|"graph / ask (after the first paragraph)"| F
-```
-
-Evidence rules in one paragraph: only an *independent, correct* explanation, application or transfer makes a node
-`verified`; "got it", or a right answer after a hint, is weak evidence. A verified node decays on an FSRS-6-shaped
-curve and becomes `review_due`. A wrong answer blames only the node's *primary* concept. Your own feedback is
-evidence too, and the latest evidence wins. The details, the data model, the host protocols and an honest list of
-limitations are in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
-
-## Command cheat sheet
+## Command reference
 
 | Command | What it does |
 | --- | --- |
@@ -172,7 +227,7 @@ be out of date. Details and caveats are in [ARCHITECTURE.md, section 7](ARCHITEC
 
 | Project | The learner state controls | State reaches the model | Evidence it improves learning |
 | --- | --- | --- | --- |
-| **This harness** | Explanation depth per concept inside an answer | Hook injects a brief *before* the model writes | None. Tests only |
+| **Prophesier** | Explanation depth per concept inside an answer | Hook injects a brief *before* the model writes | None. Tests only |
 | LearnHarness (Amos Blomqvist, AGPL-3.0) | Within-lesson pacing & plan (knowledge graph stores objective concepts, not ability ratings) | Inside its desktop lesson app | None (noted in its docs) |
 | DeepTutor (HKUDS, Apache-2.0) | What to study next; mastery gates | Inside its app; external agents can pull memory via bundled skill | Simulated-student evaluation |
 | Tutor MCP (MIT, alpha) | Which concept and activity come next | The model calls tools | Says its tests cannot show learning effect |
@@ -203,7 +258,7 @@ python3 -m unittest discover -s tests -v      # no network, no dependencies, 20 
 python3 examples/quickstart.py                # the loop end to end, self-checking
 ```
 
-Tested on Python 3.9, 3.13 and 3.14 (macOS). POSIX shells are assumed by the hook commands; Windows is untested.
+Tested on Python 3.9, 3.13 and 3.14 (macOS). The hook commands assume a POSIX shell; Windows is untested.
 
 Requirements: Python 3.9 or newer with its `sqlite3` module, using SQLite 3.24 or newer. No database server is
 involved: SQLite is a library that ships inside Python, and the python.org installers, Homebrew and most Linux

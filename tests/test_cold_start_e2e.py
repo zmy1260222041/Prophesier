@@ -199,7 +199,7 @@ class ColdStartLoopTest(TempDirTestCase):
         self.assertIn("展开：A dot product measures how aligned two vectors are（dot-product）——上次答错：", context)
 
     def test_the_readmes_hook_smoke_test_recipe_works_on_a_scratch_database(self):
-        """The two commands under 'Check what is installed' in the README, run as written."""
+        """The two scratch-database commands under 'Check that it works' in the README, run as written."""
         env = {"DIALOGUE_LEARNING_DB": str(self.db)}
         added = run(SCRIPT, "concepts", "add", "--input", str(ROOT / "examples" / "demo_concepts.json"), env=env)
         self.assertEqual(added.returncode, 0, added.stderr)
