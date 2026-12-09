@@ -32,12 +32,12 @@ what you were shaky on, and give one plain sentence for the rest. When it guesse
 Most AI tutors decide **what lesson comes next**. Prophesier decides **how deeply each prerequisite is explained inside
 a single answer**, in the chats you already have: Claude Code, Antigravity, or any agent that can run a shell command.
 
-- **Depth per concept, decided per message.** Three tiers, `当已知` (known), `一句带过` (gloss) and `展开` (expand),
-  chosen concept by concept from what you have shown.
+- **Depth per concept, decided per message.** Three tiers, **known**, **gloss** and **expand**, chosen concept by
+  concept from what you have shown.
 - **Evidence, not self-report.** Only an independent, correct explanation or application makes a concept known. "Got
   it", or a right answer after a hint, does not. Known concepts fade on an FSRS-6-shaped curve and come back for review.
-- **One-letter corrections.** Each reply ends by listing, with letters, what it assumed you know. Reply `A 不懂` ("A:
-  don't get it") and A is explained in full from the next brief on.
+- **One-letter corrections.** Each reply ends by listing, with letters, what it assumed you know. Reply "A, you lost
+  me" and A is explained in full from the next brief on.
 - **Local and dependency-free.** The Python standard library and one SQLite file in your home folder. No network, no
   telemetry, no daemon.
 - **Never in the way.** The hooks never block a message, and `doctor` tells you when something is off and how to fix it.
@@ -49,10 +49,17 @@ a single answer**, in the chats you already have: Claude Code, Antigravity, or a
 
 ## What happens in a turn
 
-You ask: *"skip connection 和 softmax 在 transformer 里怎么配合"* (how do skip connections and softmax work together
-in a transformer?). Earlier you answered a softmax question correctly on your own, and gave a half-right answer on
-residual connections. A hook puts this in front of the model before it writes. It is real output, produced by
-[`examples/quickstart.py`](examples/quickstart.py):
+You ask: *"How does a skip connection work with softmax in a transformer?"* Earlier you answered a softmax question
+correctly on your own, and gave a half-right answer on residual connections. Before the model writes, a hook hands it
+a brief that puts each concept in your message on a tier:
+
+| Concept in your message | Tier | Why |
+| --- | --- | --- |
+| Residual connection | **expand** | Your last answer was only partly right: "Got x + F(x) = [1.1, 1.8] but could not say why gradients flow better." |
+| Softmax | **known**, letter A | You answered it correctly on your own, recently |
+
+<details>
+<summary>The raw brief, as <code>examples/quickstart.py</code> prints it (it is written for the model, and its labels are in Chinese for now)</summary>
 
 ```text
 学习状态清单（learning_state.py brief）
@@ -61,13 +68,15 @@ residual connections. A hook puts this in front of the model before it writes. I
 A 当已知：Softmax turns scores into probabilities that sum to 1（softmax-normalize）——12-01 独立答对
 ```
 
-The three tiers (the Chinese words are literal tokens that the rules refer to):
+</details>
+
+The three tiers:
 
 | Tier | When | What the model is told to do |
 | --- | --- | --- |
-| `当已知` known | You answered independently and correctly, recently | Assume it. Do not explain it. List it, with a letter, in an assumptions line. |
-| `一句带过` gloss | No record, or only weak evidence (a claim, an assisted answer, an expired verification) | One plain sentence, then move on. |
-| `展开` expand | Your latest evidence is negative, or you said you did not get it | Explain from first principles: the problem, the bottleneck, the mechanism, a worked example. |
+| **known** | You answered independently and correctly, recently | Assume it. Do not explain it. List it, with a letter, in an assumptions line. |
+| **gloss** | No record, or only weak evidence (a claim, an assisted answer, an expired verification) | One plain sentence, then move on. |
+| **expand** | Your latest evidence is negative, or you said you did not get it | Explain from first principles: the problem, the bottleneck, the mechanism, a worked example. |
 
 What that is meant to change (an illustration written by hand to show the design, **not recorded model output**):
 
@@ -75,19 +84,19 @@ What that is meant to change (an illustration written by hand to show the design
 | --- | --- | --- |
 | Softmax | Re-explained in a paragraph | Used as "the attention weights (softmax)", not re-explained |
 | Residual connection | One sentence | Gets the words: the problem (deep stacks), the bottleneck with numbers, the mechanism, a worked example |
-| End of reply | Nothing | `本轮当作已知：A Softmax。哪个不懂回字母。` (assumed known this turn: A Softmax; reply with a letter if not) |
-| You reply "A 不懂" | The model apologises, re-explains, then forgets | `feedback A` is recorded: softmax is `展开` in the **next** brief |
+| End of reply | Nothing | `Assumed known this turn: A Softmax. Reply with a letter if any is unclear.` |
+| You reply "A, you lost me" | The model apologises, re-explains, then forgets | `feedback A` is recorded: softmax is **expand** in the **next** brief |
 
 ## 30-second quickstart
 
 ```bash
-git clone https://github.com/zmy1260222041/prophesier.git && cd prophesier
+git clone https://github.com/zmy1260222041/Prophesier.git && cd Prophesier
 python3 examples/quickstart.py
 ```
 
 All you need is Python 3.9 or newer; there is nothing to `pip install`. The quickstart runs the whole cycle on an
 **empty temporary database** in about a second and touches nothing else: it builds a topic graph with inline concepts,
-records one strong and one weak answer, shows the brief above, flips softmax to `展开` with a one-letter reply, and
+records one strong and one weak answer, shows the brief above, flips softmax to **expand** with a one-letter reply, and
 prints the counters. It checks its own results and exits non-zero if the engine ever stops behaving this way.
 (`--keep` leaves the temporary database for you to explore.)
 
@@ -99,7 +108,7 @@ python3 scripts/hook.py install ~/path/to/workspace --with-rules
 
 # Antigravity: always on in the workspace ...
 python3 scripts/antigravity_hook.py install ~/path/to/workspace
-# ... or per conversation: say "enable learning brief" (启用学习清单) in the conversations you want it in
+# ... or per conversation: say "enable learning brief" in the conversations you want it in
 python3 scripts/antigravity_hook.py install ~/path/to/workspace --on-demand
 
 # Any other agent (Cursor, Codex, ...): print the host-agnostic rule with the tool path filled in
@@ -140,7 +149,7 @@ Python (/opt/miniconda3/bin/python3)
 State database
   ok       ~/.local/share/dialogue-learning/state.sqlite3: 0 topics, 10 concepts, 0 briefs logged; integrity check passed
 Claude Code hook (~/path/to/workspace/.claude/settings.local.json)
-  PROBLEM  /usr/local/bin/python3.11 ~/prophesier/hooks/claude_prompt_brief.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/prophesier/scripts/hook.py install ~/path/to/workspace
+  PROBLEM  /usr/local/bin/python3.11 ~/Prophesier/hooks/claude_prompt_brief.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/Prophesier/scripts/hook.py install ~/path/to/workspace
   ok       ~/path/to/workspace/.claude/rules/dialogue-learning.md: installed and up to date
 
 1 problem(s) found; each PROBLEM line says how to fix it.
@@ -163,8 +172,8 @@ echo '{"prompt": "what is softmax"}' | DIALOGUE_LEARNING_DB=/tmp/demo.sqlite3 py
 ```mermaid
 flowchart LR
     A["You send a message"] --> B["Hook: brief (read-only)"]
-    B --> C["Model reads the brief, answers by tier,<br/>ends with: 本轮当作已知 A ..."]
-    C --> D["You: 'A 不懂'<br/>or answer a check question"]
+    B --> C["Model reads the brief, answers by tier,<br/>ends with: Assumed known this turn: A ..."]
+    C --> D["You: 'A, you lost me'<br/>or answer a check question"]
     D --> E["feedback / observe write evidence"]
     E --> F[("SQLite state")]
     F --> B
@@ -192,10 +201,11 @@ limitations are in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
   rule file, the store stays empty and every concept stays at the one-sentence default. That is harmless, and it
   makes the tool useless. How reliably a given model complies is something to watch, not something this repository
   can guarantee. Install the rule file (`--with-rules`); it matters more than any other setting.
-- **Other limits you should know.** Retrieval is lexical: a concept is found only if an alias appears in your
-  message. The model judges whether your answers are right, and nothing checks that judgement. The brief is
-  rendered in Chinese tokens (English rendering is on the roadmap). And, again, no study shows that any of this
-  helps you learn faster.
+- **Other limits you should know.** Retrieval is lexical: a concept is found only if one of its aliases appears in
+  your message, so the alias "skip connection" does not match "skip connections". The model judges whether your
+  answers are right, and nothing checks that judgement. The brief is written for the model, and its labels are in
+  Chinese for now (an English rendering is on the roadmap); the replies you read follow your language. And, again,
+  no study shows that any of this helps you learn faster.
 - **Optional head start.** `python3 learning_state.py concepts add --input examples/demo_concepts.json` registers ten
   generic ML concepts with English and Chinese aliases, so questions about them match from the first message (as
   glosses, until you have shown something).

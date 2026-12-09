@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
-    <img alt="Prophesier：让人类认知速度对齐 AI" src=".github/assets/banner-light.svg" width="760">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-zh-dark.svg">
+    <img alt="Prophesier：让人类认知速度对齐 AI" src=".github/assets/banner-zh-light.svg" width="760">
   </picture>
 </p>
 
@@ -18,11 +18,11 @@
 </p>
 
 <p align="center">
-  <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
-  <img alt="无第三方依赖" src="https://img.shields.io/badge/dependencies-none-2ea44f">
-  <img alt="状态存在本地 SQLite 文件里" src="https://img.shields.io/badge/state-local%20SQLite-003B57?logo=sqlite&logoColor=white">
-  <img alt="支持 Claude Code 和 Antigravity 的钩子" src="https://img.shields.io/badge/hooks-Claude%20Code%20%7C%20Antigravity-7048e8">
-  <img alt="MIT 许可证" src="https://img.shields.io/badge/licence-MIT-blue">
+  <img alt="Python 3.9+" src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white">
+  <img alt="无第三方依赖" src="https://img.shields.io/badge/%E4%BE%9D%E8%B5%96-%E6%97%A0-2ea44f">
+  <img alt="状态存在本地 SQLite 文件里" src="https://img.shields.io/badge/%E7%8A%B6%E6%80%81-%E6%9C%AC%E5%9C%B0%20SQLite-003B57?logo=sqlite&logoColor=white">
+  <img alt="支持 Claude Code 和 Antigravity 的钩子" src="https://img.shields.io/badge/%E9%92%A9%E5%AD%90-Claude%20Code%20%7C%20Antigravity-7048e8">
+  <img alt="MIT 许可证" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-blue">
 </p>
 
 Prophesier 在本地记一份小账：你**展示过**自己懂哪些概念。AI 助手每次动笔之前，钩子先告诉模型，你这条消息里的每个概念该讲多深：
@@ -43,8 +43,16 @@ Claude Code、Antigravity，或者任何能跑 shell 命令的智能体。
 
 ## 一轮对话里发生什么
 
-你问：*「skip connection 和 softmax 在 transformer 里怎么配合」*。你之前独立答对过一道 softmax 题，在残差连接上只答对了一半。
-模型动笔之前，钩子先把下面这段放进它的上下文。这是 [`examples/quickstart.py`](examples/quickstart.py) 真实产生的输出：
+你问：*「残差连接和 softmax 在 Transformer 里怎么配合」*。你之前独立答对过一道 softmax 题，在残差连接上只答对了一半。
+模型动笔之前，钩子先递给它一份清单，给消息里的每个概念定档：
+
+| 消息里的概念 | 档位 | 依据 |
+| --- | --- | --- |
+| 残差连接 | **展开** | 你上次只答对一部分：算出了 x + F(x) = [1.1, 1.8]，但说不清为什么梯度更容易传回去 |
+| Softmax | **当已知**，字母 A | 你最近独立答对过 |
+
+<details>
+<summary>清单原文：<code>examples/quickstart.py</code> 实际打印的内容（写给模型看的；演示数据是英文的）</summary>
 
 ```text
 学习状态清单（learning_state.py brief）
@@ -53,7 +61,9 @@ Claude Code、Antigravity，或者任何能跑 shell 命令的智能体。
 A 当已知：Softmax turns scores into probabilities that sum to 1（softmax-normalize）——12-01 独立答对
 ```
 
-三个档位（这几个词是规则里引用的原文标记）：
+</details>
+
+三个档位（清单和规则里用的就是这几个词）：
 
 | 档位 | 什么时候 | 模型被要求怎么做 |
 | --- | --- | --- |
@@ -73,7 +83,7 @@ A 当已知：Softmax turns scores into probabilities that sum to 1（softmax-no
 ## 30 秒上手
 
 ```bash
-git clone https://github.com/zmy1260222041/prophesier.git && cd prophesier
+git clone https://github.com/zmy1260222041/Prophesier.git && cd Prophesier
 python3 examples/quickstart.py
 ```
 
@@ -89,7 +99,7 @@ python3 scripts/hook.py install ~/path/to/workspace --with-rules
 
 # Antigravity：整个工作区常开……
 python3 scripts/antigravity_hook.py install ~/path/to/workspace
-# ……或者按对话启用：在想用的对话里说「启用学习清单」（或 "enable learning brief"）
+# ……或者按对话启用：在想用的对话里说「启用学习清单」
 python3 scripts/antigravity_hook.py install ~/path/to/workspace --on-demand
 
 # 其他智能体（Cursor、Codex 等）：打印填好本机路径的通用规则
@@ -117,8 +127,10 @@ python3 learning_state.py measure                             # 注入了几次�
 ```
 
 钩子从不拦消息，所以它出错时一声不吭，对话里只是没有清单。`doctor` 负责把这种问题找出来：它检查 Python、SQLite 和数据库，
-再像宿主那样把登记的钩子对着一个临时数据库跑一次，每个问题都打印修法（有问题时退出码为 1）。下面是它查出「装钩子的那个 Python 已经卸掉了」
-的样子（路径做了缩短）：
+再像宿主那样把登记的钩子对着一个临时数据库跑一次，每个问题都打印修法（有问题时退出码为 1）。
+
+<details>
+<summary>示例：<code>doctor</code> 查出「装钩子的那个 Python 已经卸掉了」（工具的输出是英文，路径做了缩短）</summary>
 
 ```text
 $ python3 scripts/hook.py doctor ~/path/to/workspace
@@ -127,11 +139,13 @@ Python (/opt/miniconda3/bin/python3)
 State database
   ok       ~/.local/share/dialogue-learning/state.sqlite3: 0 topics, 10 concepts, 0 briefs logged; integrity check passed
 Claude Code hook (~/path/to/workspace/.claude/settings.local.json)
-  PROBLEM  /usr/local/bin/python3.11 ~/prophesier/hooks/claude_prompt_brief.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/prophesier/scripts/hook.py install ~/path/to/workspace
+  PROBLEM  /usr/local/bin/python3.11 ~/Prophesier/hooks/claude_prompt_brief.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/Prophesier/scripts/hook.py install ~/path/to/workspace
   ok       ~/path/to/workspace/.claude/rules/dialogue-learning.md: installed and up to date
 
 1 problem(s) found; each PROBLEM line says how to fix it.
 ```
+
+</details>
 
 重新运行 `install` 永远是安全的：挪过位置的仓库或别的 Python 留下的旧条目会被替换，不会再多一条。
 
@@ -202,7 +216,7 @@ flowchart LR
 | **Prophesier** | 一次回答里每个概念讲多细 | 钩子在模型动笔*之前*注入清单 | 没有，只有测试 |
 | LearnHarness（Amos Blomqvist，AGPL-3.0） | 单节课内的摸底与推进（知识图只存客观知识，不跨对话评个人掌握度） | 在它自己的桌面开课应用内部 | 没有（其文档注明） |
 | DeepTutor（HKUDS，Apache-2.0） | 下一步学什么、掌握度门槛 | 应用内部；外部智能体可通过其附带技能主动拉取记忆 | 模拟学生评测 |
-| Tutor MCP（MIT，alpha） | 下一个教哪个概念、做什么活动 | 模型调用工具 | 自己写明软件测试证明不了学习效果 |
+| Tutor MCP（MIT，早期测试版） | 下一个教哪个概念、做什么活动 | 模型调用工具 | 自己写明软件测试证明不了学习效果 |
 | The Learning Harness（Ojasvi Yadav，封闭内测） | 按证据清单决定学什么 | 在它自己的应用内部 | 没查到 |
 
 ## 仓库结构

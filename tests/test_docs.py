@@ -1,16 +1,33 @@
 """The documentation stays true: commands exist, links resolve, the README's example is the real output."""
 
+import importlib.util
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from helpers import QUICKSTART, ROOT, run  # noqa: E402
+from helpers import QUICKSTART, ROOT, cli, run  # noqa: E402
 
 DOCS = ("README.md", "README.zh-CN.md", "ARCHITECTURE.md")
 FENCE = re.compile(r"```(\w*)\n(.*?)```", re.S)
+
+# Each README tells the turn in its own language: the question the user asks, then a table of the tier each concept
+# in it gets. The table names concepts and tiers in that language.
+QUESTION = {"README.md": r'You ask: \*"([^"]+)"\*', "README.zh-CN.md": r"你问：\*「([^」]+)」\*"}
+TIER_WORD = {"README.md": {"当已知": "known", "一句带过": "gloss", "展开": "expand"},
+             "README.zh-CN.md": {"当已知": "当已知", "一句带过": "一句带过", "展开": "展开"}}
+CONCEPT_NAME = {"README.md": {"residual-connection": "Residual connection", "softmax-normalize": "Softmax"},
+                "README.zh-CN.md": {"residual-connection": "残差连接", "softmax-normalize": "Softmax"}}
+
+
+def load_quickstart():
+    spec = importlib.util.spec_from_file_location("quickstart", QUICKSTART)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def text_of(name):
@@ -89,6 +106,30 @@ class DocsTest(unittest.TestCase):
             shown = [re.sub(r"\d\d-\d\d", "MM-DD", line) for line in block.splitlines()]
             with self.subTest(doc=name):
                 self.assertEqual(shown, real)
+
+    def test_each_readmes_question_gets_the_tiers_its_table_shows(self):
+        """Asked at the quickstart's step 3, each README's question gets the same tiers as the quickstart's own message,
+        and the README's table shows exactly those tiers. Retrieval is lexical, so a reworded question can silently
+        lose a concept ("skip connections" does not match the alias "skip connection")."""
+        quickstart = load_quickstart()
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "state.sqlite3"
+            cli(db, "graph", quickstart.TOPIC, "--revision", "0", payload=quickstart.GRAPH)
+            cli(db, "ask", quickstart.TOPIC, "r-demo-01", payload=quickstart.QUESTIONS)
+            cli(db, "observe", quickstart.TOPIC, "m-demo-01", payload=quickstart.ANSWERS)
+
+            def tiers(message):
+                record = cli(db, "brief", "--prompt", message, "--recent-hours", "0", "--json")
+                return {item["concept"]: item["tier"] for item in record["items"]}
+
+            expected = tiers(quickstart.MESSAGE)
+            self.assertEqual(set(expected), {"residual-connection", "softmax-normalize"})
+            for name, pattern in QUESTION.items():
+                question = re.search(pattern, text_of(name)).group(1)
+                with self.subTest(doc=name, question=question):
+                    self.assertEqual(tiers(question), expected)
+                    for concept, tier in expected.items():
+                        self.assertIn(f"| {CONCEPT_NAME[name][concept]} | **{TIER_WORD[name][tier]}**", text_of(name))
 
     def test_the_honest_framing_is_present_in_every_entry_point(self):
         english, chinese, architecture = (text_of(n) for n in DOCS)
