@@ -44,7 +44,7 @@ a single answer**, in the chats you already have: Claude Code, Antigravity, or a
 
 > [!NOTE]
 > **Experimental lightweight middleware / reference architecture for cognitive-state-driven AI explanations.**
-> About 240 tests pin down the behaviour described here, but its effect on real learning or conversation efficiency
+> About 290 tests pin down the behaviour described here, but its effect on real learning or conversation efficiency
 > **has not been measured**. Read it as a tested design, not as a result.
 
 ## What happens in a turn
@@ -124,23 +124,27 @@ Everything is scoped to the one workspace you name. `--with-rules` writes `.clau
 while it is unedited. Install the rule file: it is what makes the model write evidence back, and it matters more than
 any other setting (see [the next question](#does-it-work-out-of-the-box-from-an-empty-database)).
 
+For Claude Code, `install` also registers an end-of-turn check (a Stop hook) that holds a teaching turn once when it
+ends without the assumptions line, or without an `observe` after you answered a check question, so that the model adds
+what is missing.
+
 Expect Claude Code to ask permission the first few times the model runs a `learning_state.py` command;
 `install --with-rules` prints an allow rule you can add so it stops asking.
 
 ## Check that it works
 
 ```bash
-python3 scripts/hook.py status ~/path/to/workspace       # hook, rule file, database
-python3 scripts/hook.py doctor ~/path/to/workspace       # check everything and test-run the hook; prints a fix per problem
+python3 scripts/hook.py status ~/path/to/workspace       # hooks, rule file, database
+python3 scripts/hook.py doctor ~/path/to/workspace       # check everything and test-run the hooks; prints a fix per problem
 python3 scripts/antigravity_hook.py doctor ~/path/to/workspace   # the same for Antigravity
 python3 learning_state.py brief --prompt "what is softmax"   # what the hook would inject for a message
 python3 learning_state.py measure                        # briefs injected, concepts assumed known, corrections
 ```
 
 The hooks never block a message, so when one fails it says nothing and the chat simply has no brief. `doctor` is where
-that shows. It checks Python, SQLite and the database, then runs the registered hook once against a throw-away
-database the way the host would, and prints a fix for every problem (exit code 1 when there is one). Here it catches a
-hook whose Python was uninstalled (paths shortened):
+that shows. It checks Python, SQLite and the database, then runs each registered hook once the way the host would (the
+brief hook against a throw-away database, the end-of-turn check against a made-up transcript), and prints a fix for
+every problem (exit code 1 when there is one). Here it catches hooks whose Python was uninstalled (paths shortened):
 
 ```text
 $ python3 scripts/hook.py doctor ~/path/to/workspace
@@ -148,11 +152,13 @@ Python (/opt/miniconda3/bin/python3)
   ok       Python 3.13.13 with SQLite 3.51.2
 State database
   ok       ~/.local/share/dialogue-learning/state.sqlite3: 0 topics, 10 concepts, 0 briefs logged; integrity check passed
-Claude Code hook (~/path/to/workspace/.claude/settings.local.json)
+Claude Code brief hook (~/path/to/workspace/.claude/settings.local.json)
   PROBLEM  /usr/local/bin/python3.11 ~/Prophesier/hooks/claude_prompt_brief.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/Prophesier/scripts/hook.py install ~/path/to/workspace
   ok       ~/path/to/workspace/.claude/rules/dialogue-learning.md: installed and up to date
+Claude Code end-of-turn check (Stop hook)
+  PROBLEM  /usr/local/bin/python3.11 ~/Prophesier/hooks/claude_stop_check.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/Prophesier/scripts/hook.py install ~/path/to/workspace
 
-1 problem(s) found; each PROBLEM line says how to fix it.
+2 problem(s) found; each PROBLEM line says how to fix it.
 ```
 
 Running `install` again is always safe: it replaces an entry left by a moved checkout or another Python instead of
@@ -215,7 +221,7 @@ limitations are in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 | Command | What it does |
 | --- | --- |
 | `graph TOPIC --revision N` | Register or revise a topic's prerequisite graph; `new_concepts` and node `concepts` go in the same transaction |
-| `ask TOPIC ROUND` | Register 1 to 3 check questions before sending them |
+| `ask TOPIC ROUND` | Register 1 to 3 check questions before sending them; a question you skipped, sent again word for word, and one on a node you answered correctly that is not yet due for review are refused (`--user-requested` when you asked for them) |
 | `observe TOPIC EVENT` | Record what the user showed; the program derives the status |
 | `feedback A [B ...] --outcome unclear\|verbose` | The one-letter correction (or a concept ID) |
 | `brief --prompt TEXT [--log]` / `brief --topic TOPIC` | The block a hook would inject (a preview; a host without a hook adds `--log` to record it as a hook does) / a topic's concepts by tier |
@@ -223,8 +229,9 @@ limitations are in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 | `concepts search\|show\|add\|map\|merge\|import\|export\|strict` | The concept registry and the node-to-concept mapping (`strict on` makes `graph` refuse unmapped nodes: a good guardrail once your agent writes graphs reliably) |
 | `measure` | Hit rate, tier counts, corrections, missed explanations per 100 assumed-known concepts |
 
-Environment: `DIALOGUE_LEARNING_DB` (database path, honoured by the CLI and both hooks), `DIALOGUE_LEARNING_BRIEF=0`
-(switch the hooks off), `DIALOGUE_LEARNING_STATE` (the Antigravity hook's de-duplication record). Default database:
+Environment: `DIALOGUE_LEARNING_DB` (database path, honoured by the CLI and the hooks), `DIALOGUE_LEARNING_BRIEF=0`
+(switch the brief hooks off), `DIALOGUE_LEARNING_STOP_CHECK=0` (switch the end-of-turn check off),
+`DIALOGUE_LEARNING_STATE` (the Antigravity hook's de-duplication record). Default database:
 `~/.local/share/dialogue-learning/state.sqlite3`, in a private (`0700`) folder. The hooks read these variables from
 the *host's* environment, not from your shell: if you change the database path, set it where you launch the host, or
 keep the default so that every tool agrees.
@@ -249,8 +256,8 @@ be out of date. Details and caveats are in [ARCHITECTURE.md, section 7](ARCHITEC
 learning_state.py            the CLI (graph, ask, observe, feedback, brief, show, concepts, measure, ...)
 learning_mastery.py          node status and the FSRS-shaped memory model
 dialogue_learning/           schema, state, concepts, belief (tiers), brief, backtest, doctor (environment checks)
-hooks/                       claude_prompt_brief.py, antigravity_brief.py
-scripts/                     hook.py, antigravity_hook.py (installers), conversation_stats.py
+hooks/                       claude_prompt_brief.py, claude_stop_check.py, antigravity_brief.py
+scripts/                     hook.py, antigravity_hook.py (installers), conversation_stats.py, rule_violations.py
 rules/                       learning-loop.md (host-agnostic), claude-md-snippet.md, antigravity-rule.md
 examples/                    quickstart.py, demo_concepts.json
 tests/                       unittest suite (no network, no skips, date-independent)
@@ -260,6 +267,8 @@ ARCHITECTURE.md              design, data model, host protocols, limitations, ro
 `python3 scripts/conversation_stats.py ~/.claude/projects/<your-project-folder> [--since 2026-11-24]` measures reply
 length, waiting time and tool use per turn from Claude Code session logs. Take a baseline *before* installing with
 `--all-sessions` (by default only sessions that used the tool are counted), then compare from time to time.
+`python3 scripts/rule_violations.py` counts, from the same logs, how often the model left out the assumptions line or
+the `observe` after an answer (the same checks the end-of-turn check makes).
 
 ## Development
 

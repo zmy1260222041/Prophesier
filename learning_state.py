@@ -460,6 +460,13 @@ def ask_questions(db, args):
     )}
     if node_ids - active:
         raise ValueError(f"questions reference nodes outside the current graph: {', '.join(sorted(node_ids - active))}")
+    # Before the open-round check: when a question that is still open is sent again word for word, the model should
+    # hear "list it again under its original number", not "add --replace".
+    if not getattr(args, "user_requested", False):
+        problems = unanswered_repeats(db, topic, questions, args.now) + verified_nodes(db, args.topic, questions, args.now)
+        if problems:
+            raise ValueError("\n".join(problems) + "\nIf the user explicitly asked for the same question again, or to be "
+                             "quizzed on this node again, add --user-requested.")
     pending = open_round(db, topic, args.now)
     if pending and not args.replace:
         raise ValueError(f"round {pending['id']} still has unanswered questions; add --replace to check other nodes instead")
@@ -470,6 +477,76 @@ def ask_questions(db, args):
     )
     db.execute("UPDATE topics SET updated_at = ? WHERE id = ?", (timestamp(args.now), args.topic))
     return describe(db, args.topic, args.now, summary=True)
+
+
+# A question number at the start of a prompt: "题 1：", "第 2 题（节点 b）：", "Question 3 (node b):", "Q4.", "5. ".
+# Two prompts are compared without it, so the same question under a new number is still recognised.
+QUESTION_LABEL = re.compile(r"^(?:第\s*\d+\s*题|题\s*\d+|(?:[Qq]uestion|Q)\s*\d+|\d+\s*[.、)）])"
+                            r"\s*(?:[（(][^）)]*[）)])?\s*[:：.]?")
+
+
+def prompt_key(prompt):
+    """What decides whether two questions are the same: the text without Markdown emphasis, the leading question number
+    and any whitespace."""
+    text = re.sub(r"[*_`]", "", prompt).strip()
+    return re.sub(r"\s+", "", QUESTION_LABEL.sub("", text, count=1))
+
+
+def unanswered_repeats(db, topic, questions, now):
+    """A skipped question is not sent again word for word: one message per new question whose text matches a question
+    registered earlier that the user never answered.
+
+    "Never answered" is decided per question: no evidence for its node was recorded with its round. A question
+    registered more than once is judged by its latest registration: once answered (wrongly counts too) it may be asked
+    again; skipped again, it may not. Nodes answered correctly are `verified_nodes`' business.
+    """
+    answered = {(row["round"], row["node"]) for row in db.execute(
+        "SELECT round, node FROM assessments WHERE topic = ? AND round IS NOT NULL AND assessed_at <= ?",
+        (topic["id"], timestamp(now)))}
+    latest = {}
+    for row in db.execute("SELECT id, questions FROM rounds WHERE topic = ? ORDER BY seq", (topic["id"],)):
+        for number, question in enumerate(json.loads(row["questions"]), start=1):
+            latest[prompt_key(question["prompt"])] = (row["id"], number, (row["id"], question["node"]) in answered)
+    pending = open_round(db, topic, now)
+    problems = []
+    for index, question in enumerate(questions, start=1):
+        match = latest.get(prompt_key(question["prompt"]))
+        if match is None or match[2]:
+            continue
+        round_id, number, _ = match
+        still_open = pending is not None and pending["id"] == round_id
+        problems.append(
+            f"question {index} has the same text as question {number} of round {round_id}, which the user has not "
+            "answered. A skipped question is not sent again word for word: "
+            + ("that round is still open, so to keep asking it, list it again under its original number without "
+               "registering it again. " if still_open else "")
+            + "To ask it another way, add the missing conditions and definitions, shrink it to a ten-second "
+              "single-step question, or ask the user where they are stuck.")
+    return problems
+
+
+def verified_nodes(db, topic_id, questions, now):
+    """A node answered correctly is not quizzed again before its review: one message per new question about a node
+    that is verified (answered independently and correctly, review not yet due).
+
+    Only `verified` is refused: a node with a hinted answer or a bare "got it", or one whose review is due, can be
+    asked about as usual.
+    """
+    histories = evidence_by_node(db, now, topic_id)
+    problems = []
+    for index, question in enumerate(questions, start=1):
+        state = estimate_mastery(histories.get((topic_id, question["node"]), ()), now)
+        if state["status"] != "verified":
+            continue
+        mastery = state["mastery"]
+        verified_on, due_on = (datetime.fromisoformat(mastery[key]).astimezone().date()  # dates in local time
+                               for key in ("last_verified_at", "review_due_at"))
+        problems.append(
+            f"question {index} checks node {question['node']}, which the user answered independently and correctly "
+            f"on {verified_on}; its review is due on {due_on}, not yet. A node answered correctly is not quizzed "
+            "again before its review: move on to the next related node, or register a new node to check a deeper "
+            "layer (a new situation, say).")
+    return problems
 
 
 def read_observation(item, node, round_id):
@@ -767,6 +844,9 @@ def main():
     ask.add_argument("topic", metavar="TOPIC")
     ask.add_argument("round", metavar="ROUND")
     ask.add_argument("--replace", action="store_true", help="replace unanswered questions when the checking direction changed")
+    ask.add_argument("--user-requested", action="store_true",
+                     help="the user explicitly asked for an unanswered question again, or to be quizzed again on a node "
+                          "they answered correctly; without it both are refused")
     ask.set_defaults(handler=ask_questions)
     record = commands.add_parser("record", help="legacy: write a batch of statuses by node (prefer observe)")
     record.add_argument("topic", metavar="TOPIC")

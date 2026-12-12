@@ -56,7 +56,7 @@ hook, a SQLite file, a few rule files, and a CLI.
 | State lives outside the model and outside any one host | One SQLite file, one stdlib-only CLI (`learning_state.py`). Claude Code, Antigravity and anything else that can run a shell command share it. |
 | Evidence beats claims | Only an *independent, correct* explanation, application or transfer verifies a node. "Got it", or a right answer after a hint, is weak evidence (`self_reported`). |
 | Deterministic rules before probabilities | Tiering is a pure function of ordered evidence. No model is trained, nothing needs calibration data on day one, and every tier decision traces to a line the user can read. |
-| Never block the user | Hooks exit 0 on every error and print nothing (Antigravity: `{}`) when they have nothing to say. `brief`, `measure` and `concepts search\|show\|export` open the database read-only. Bookkeeping happens after the first paragraph of a reply. |
+| Never block the user | Hooks exit 0 on every error and print nothing (Antigravity: `{}`) when they have nothing to say. The one hook that can hold anything, Claude Code's end-of-turn check (section 5.1), holds a turn whose reply is already on screen, at most once per user message, and never a message. `brief`, `measure` and `concepts search\|show\|export` open the database read-only. Bookkeeping happens after the first paragraph of a reply. |
 | Correctable in one keystroke | Every reply that relied on a brief ends with the assumptions it made, each with a letter. Replying with the letter writes feedback that changes the next brief. |
 | Local and private | No network, no telemetry. The briefs log stores matched aliases and tier decisions, never message text. |
 | Zero dependencies | Python 3.9+ standard library and SQLite. |
@@ -74,6 +74,7 @@ flowchart LR
         UM["User message"]
         HK["Hook<br/>UserPromptSubmit / PreInvocation"]
         LLM["Model + rule file<br/>rules/*.md"]
+        SC["End-of-turn check<br/>Stop (Claude Code)"]
     end
     subgraph Core["Core: Python 3 stdlib + SQLite"]
         direction TB
@@ -96,6 +97,8 @@ flowchart LR
     BE --> DB
     HK -->|"brief as context"| LLM
     LLM -->|"graph / ask / observe / feedback"| CLI
+    LLM -->|"turn ends"| SC
+    SC -.->|"holds it once if a step is missing"| LLM
     CLI --> DB
     CLI --> MA
     DB -.->|"show / topics JSON"| GR
@@ -138,7 +141,7 @@ sequenceDiagram
 | 5. Render | At most 15 declarative lines, facts only, lettered where something is assumed known. Logged without the message text. | `brief.generate`, `brief.log` |
 | 6. Reply | The model answers fully, treats supporting concepts per tier, and ends with its assumptions line. | rules |
 | 7. Correct | A letter reply becomes `feedback` evidence on the concept. | `learning_state.py feedback` |
-| 8. Write back | The model registers topic graphs and concepts (`graph`), asks check questions (`ask`) and records what the user showed (`observe`). | rules + CLI |
+| 8. Write back | The model registers topic graphs and concepts (`graph`), asks check questions (`ask`) and records what the user showed (`observe`). `ask` refuses to re-send a question the user skipped, or to re-test a node not yet due for review (section 3.1). In Claude Code, an end-of-turn check holds a turn once when it lacks the assumptions line, or the `observe` after an answer (section 5.1). | rules + CLI, `hooks/claude_stop_check.py` |
 | 9. Decay | Verified knowledge falls due for review on an FSRS-shaped curve and drops from "known" to "gloss". | `learning_mastery.estimate_mastery` |
 
 ---
@@ -232,7 +235,7 @@ erDiagram
 | Table | Role |
 | --- | --- |
 | `topics`, `nodes` | One **dependency graph per topic**: a node is one *checkable idea* (a claim a person can state, apply, or get wrong); `prerequisites` are node IDs. A graph write that drops a node does not delete it: it sets `position = NULL` ("retired"), so history survives. |
-| `rounds` | Check questions (1 to 3) registered **before** they are sent, each about a distinct node. A round is closed when every node in it has an answer. |
+| `rounds` | Check questions (1 to 3) registered **before** they are sent, each about a distinct node. A round is closed when every node in it has an answer. `ask` refuses a question whose text, ignoring its number, Markdown emphasis and whitespace, matches a registered question the user never answered (a text registered more than once is judged by its latest registration, and an answer, even a wrong one, frees it), and a question on a node that is `verified` and not yet due for review; `--user-requested` lets both through when the user asked for them. |
 | `assessments` | The event log of evidence about nodes. `observation` holds *what the user showed* (`kind`, `outcome`, `assistance`, `source`); `status` is **derived** from it by the program. |
 | `concepts` | Reusable ideas shared across topics: ID, label (a claim), definition (the first sentence is what the brief shows), and **aliases**, the retrieval keys. |
 | `node_concepts` | The **Q-matrix**: which concepts a node exercises and with what weight. This is what lets evidence in one topic change the explanation in another. The heaviest concept of a node is its *primary* concept. |
@@ -413,12 +416,14 @@ score against the baselines `measure` already reports.
 ## 5. Host integration protocols
 
 The core never talks to a host. A host integration is (a) a hook that calls the brief and (b) a rule file that tells
-the model what to do with it. This section records the contracts the hooks were built against.
+the model what to do with it; Claude Code also gets (c) an end-of-turn check that holds a turn once when the model
+skipped a step of the rule. This section records the contracts the hooks were built against.
 
 > **Provenance.** The Claude Code and Antigravity contracts below are the ones the original author built and ran
-> these hooks against. They were **not re-verified against live documentation while this repository was prepared**.
-> If a host changes its hook protocol, the tests in `tests/test_hooks.py` pin what this code *emits and accepts*, and
-> the host's current documentation decides what it expects.
+> these hooks against. They were **not re-verified against live documentation while this repository was prepared**,
+> except the end-of-turn check (`Stop`), which was checked against Claude Code's hooks documentation when it was
+> added. If a host changes its hook protocol, the tests in `tests/test_hooks.py` and `tests/test_stop_check.py` pin
+> what this code *emits and accepts*, and the host's current documentation decides what it expects.
 
 ### 5.1 Claude Code: `UserPromptSubmit` to `additionalContext`
 
@@ -442,18 +447,44 @@ status, and status 2 blocks the prompt.
 
 The brief is written out first and logged only afterwards. A brief that never reached the model (stdout closed, the
 host gone) must not appear in the `briefs` log, because `measure` counts the log and `feedback A` resolves a letter
-against the latest logged brief. Both hooks follow this order.
+against the latest logged brief. Both brief hooks follow this order, and so does the end-of-turn check: it records a
+held message only after the hold was written out.
 
 Because a failing hook is silent by design, the installers carry a separate check: `scripts/hook.py doctor <folder>`
 (and `scripts/antigravity_hook.py doctor <folder>`) checks the Python, its SQLite and the database, then runs every
-registered command once through `sh -c`, as the host would, against a database and a state file in a temporary folder,
-and prints a fix for each problem. `install` itself refuses to register a hook that its Python could not run.
+registered command once through `sh -c`, as the host would, against a database and a state file in a temporary folder
+(the end-of-turn check against a made-up transcript, whose turn it must hold for the missing assumptions line), and
+prints a fix for each problem. `install` itself refuses to register a hook that its Python could not run.
 
 Two adoption details live outside the code. **Permission prompts:** Claude Code asks before it runs each
 `learning_state.py` command unless an allow rule covers it, and a loop that needs several calls per turn is tedious
 and less likely to be followed with prompts in the way; `install --with-rules` prints a suggested rule rather than
 editing your permissions for you. **Absolute paths:** the files an installer writes contain this machine's paths
 (home folder, interpreter), so adopters should not commit them to a public repository; the installers say so.
+
+#### End-of-turn check: `Stop` to `decision: block`
+
+The loop depends on the model writing back, and a rule file cannot make it (section 8.1, limitation 2). In Claude Code
+a second hook, installed and removed together with the brief hook, checks two steps of the rule as a turn ends, and
+holds the turn once when one is missing.
+
+| | |
+| --- | --- |
+| Registered in | the same `settings.local.json`, event `Stop`; `install` adds it to an earlier install without moving the brief hook |
+| Input (stdin) | JSON with `session_id`, `transcript_path`, `stop_hook_active`, `last_assistant_message`, ... |
+| Output (stdout) | `{"decision": "block", "reason": "<what is missing, and the line to add>"}` to hold the turn, nothing to let it end; ASCII JSON, as above |
+| Exit code | Always 0 |
+| Holds when | a teaching turn (one that ran `observe`, `ask` or `graph`) ends without the assumptions line (`本轮当作已知：…` or `Assumed known this turn: …`) although its brief lettered concepts assumed known; or the previous turn asked check questions (registered with `ask`, or under a "Check questions" / 检查题 heading), the user's message reads like an answer, and this turn never ran `observe` |
+| Never holds | the same user message twice: `stop_hook_active` lets the continuation it caused end, and a record of held messages (`stop-check.json` next to the database, or `DIALOGUE_LEARNING_STOP_STATE`) lets a later wake-up end; with `DIALOGUE_LEARNING_STOP_CHECK=0`; on **any** exception |
+| Command | `<python> <repo>/hooks/claude_stop_check.py \|\| true`, timeout 10 s |
+| Recognised by | the script name `claude_stop_check.py`, as for the brief hook |
+
+The reply is already on screen when the hook runs, so a held turn changes nothing the user has read: the model carries
+on and appends the line, or records the answer, both of which belong at the end of a reply anyway. The reason names the
+rule section that was skipped and, for the assumptions line, gives the line ready to copy, built from the brief's
+letters. The hook reads only the session transcript, never the database, so it also runs on a Python without
+`sqlite3`. Its two checks are the functions `scripts/rule_violations.py` uses to count the same omissions in past
+session logs, so the hook and the statistics agree on what counts as missing.
 
 ### 5.2 Antigravity: `PreInvocation` to `injectSteps.systemMessage`
 
@@ -513,10 +544,11 @@ No hook is shipped for them, but the loop does not need one:
 | Writing the hook's output fails | Nothing is logged (section 5.1): only briefs that were written out count. |
 | Hook registered by another Python, or from a checkout that moved | `status` shows the command, marks it `BROKEN` when its Python or script is gone, and `install` replaces it in place. |
 | A hook fails for any other reason | Silent by design; `doctor` (section 5.1) finds it and prints the fix. |
+| The end-of-turn check cannot write its record of held messages | The turn is still held once and the continuation passes (`stop_hook_active`), but a later wake-up for the same message may be held again. |
 | Malformed hook input | Silent, exit 0. |
 | `brief --hook` fails | Exits 0 as well; exit code 2 would block the prompt. Outside hook mode a failure exits 2 with a message. |
 | Stale write from an agent working on old context | Refused with the current revision in the message. |
-| The model does not follow the rules | Nothing is written; every concept stays at the default gloss. Harmless, and the weakest link (section 8). |
+| The model does not follow the rules | Nothing is written; every concept stays at the default gloss. Harmless, and the weakest link (section 8). In Claude Code the end-of-turn check catches a missing assumptions line or a missing `observe` after an answer, once per message; a model that never starts the loop passes it untouched. |
 
 ---
 
@@ -624,7 +656,9 @@ complementary to it.
    `graph`, `ask`, `observe` and `feedback` calls. If the model skips them, the store stays empty and every concept
    stays at the default one-sentence gloss: harmless, and useless. The rules, the quickstart and the tests make the
    loop *executable and verified*; they cannot make a particular model *comply*. Installing the rule file
-   (`--with-rules`) matters more than any other setting.
+   (`--with-rules`) matters more than any other setting. In Claude Code, the end-of-turn check (section 5.1) holds a
+   turn once when it skips the assumptions line or the `observe` after an answer, and `scripts/rule_violations.py`
+   counts how often that happened in past sessions; neither catches a model that never starts the loop.
 3. **The model judges the user's answers.** `observe` records what the model says the user showed, and nothing
    checks that judgement against a human or a rubric. Models agreeing with each other is not the same as being right,
    so a model-judged "correct" can be wrong. The strict `assistance` semantics and the user-visible assumptions line
@@ -681,18 +715,21 @@ the only one that measures what the project is *for*.
 
 ## 9. Testing
 
-`python3 -m unittest discover -s tests -v` runs about 240 tests in 20 to 60 seconds (depending on the interpreter), with no network, no skipped
+`python3 -m unittest discover -s tests -v` runs about 290 tests in 20 to 60 seconds (depending on the interpreter), with no network, no skipped
 tests, no database snapshot and no dependency on the date it runs on (all times are relative). Every subprocess runs
 with a throw-away `HOME` and without any `DIALOGUE_LEARNING_*` variable, so no test can reach a real state directory.
 
 | File | Covers |
 | --- | --- |
 | `test_state.py` | schema compatibility (version stays 2, baseline columns, v1 migration, read commands never create or modify), graph validation and revisions, the ask/observe state machine and status derivation, `show` semantics, the memory model, the backtest, default paths, hook-mode exit codes |
+| `test_ask_checks.py` | `ask` refusing a skipped question sent again (question numbers, emphasis and whitespace ignored; the latest registration decides; half-answered rounds) and a question on a node verified and not yet due for review; `--user-requested`; a retried registration, and nodes that are due for review, answered with a hint, unanswered or reopened by a later mistake, still accepted |
 | `test_concepts.py` | alias normalisation and boundaries, generic-alias rejection, the Q-matrix, strict mode, revisions, merge, export/import round trips, retired mappings, the alias-harvesting flow |
 | `test_brief.py` | tier rules (including the same-second tie), evidence attribution, brief rendering and caps, the log, letters, feedback, `measure` |
 | `test_hooks.py` | both hooks (silence, exit codes, once-per-message, both modes, switch phrases, ASCII output under any stdout encoding, no log entry for a brief that could not be written out) and both installers (idempotent, backups, `--with-rules` never touching `CLAUDE.md`, installed commands executed through `sh -c`, stale and duplicate registrations found and replaced) |
+| `test_stop_check.py` | the end-of-turn check: held once per user message (the continuation it caused, a later wake-up, its own feedback message), both checks, Chinese and English lines and answers, `last_assistant_message`, the switch, malformed input, a Python without `sqlite3`; both hooks installed and removed together, an older install upgraded, duplicates; `doctor` holding a made-up turn, and failing a hook that does not hold or holds for another reason |
 | `test_doctor.py` | a Python without `sqlite3` (simulated on `PYTHONPATH`) and an old SQLite: readable messages from every entry point, installers that refuse, silent hooks; the damaged-database and unwritable-folder messages; `doctor` passing a healthy install of either host without touching the real database, and catching a missing hook, a vanished interpreter and an interpreter without `sqlite3` |
 | `test_conversation_stats.py` | turn statistics, the `--since` timezone fix, `--all-sessions` for a pre-install baseline, wrong folders being errors rather than silent zeros |
+| `test_rule_violations.py` | what counts as a teaching turn, an assumptions line (either language; letters inside the prerequisite line), a check-question answer and an `observe`; forked sessions counted once; the CLI's JSON and table; a bad `--since` and missing folders as errors |
 | `test_cold_start_e2e.py` | the rule files' own examples run verbatim on an empty database; every command and flag the rules mention exists in the CLI; the real hook driven from silent to personalised to flipped by one letter; evidence following a concept into a new topic; the quickstart leaving no trace |
 | `test_docs.py` | every script the docs tell you to run exists, relative links and anchors resolve, the README's example brief is what the quickstart really prints, both READMEs show the same commands |
 
@@ -701,4 +738,7 @@ bugs and safety properties above (tie-breaking, the naive `--since`, self-report
 read-only commands, review expiry, a typo in a rule example; logging a brief before writing it out, non-ASCII hook
 output, recognising a hook by its whole command, an entry point or installer that skips the environment check, a
 corruption message without the file, a `doctor` that never runs the hook) was re-introduced in a scratch copy and the
-suite failed every time.
+suite failed every time. The same was done for the end-of-turn check and the `ask` refusals (either refusal removed;
+question numbers not stripped; an assumptions-line letter recognised only at the start of a line; English lines or
+answers not recognised; the record of held turns, `stop_hook_active` or `last_assistant_message` ignored; `install`
+adding only one missing hook; a `doctor` that accepts any hold).

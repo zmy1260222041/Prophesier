@@ -39,7 +39,7 @@ Claude Code、Antigravity，或者任何能跑 shell 命令的智能体。
 
 > [!NOTE]
 > **实验性的轻量中间件，同时是一份参考架构：让 AI 的讲解跟着「你对每个概念懂不懂」走。**
-> 这里描述的行为由大约 240 个测试固定下来，但它对真实学习效果和对话效率的影响**还没有被测量过**。请把它看作经过测试的设计，而不是一个已被验证的结果。
+> 这里描述的行为由大约 290 个测试固定下来，但它对真实学习效果和对话效率的影响**还没有被测量过**。请把它看作经过测试的设计，而不是一个已被验证的结果。
 
 ## 一轮对话里发生什么
 
@@ -114,20 +114,23 @@ python3 scripts/antigravity_hook.py remove ~/path/to/workspace
 已有的不同规则文件会先备份，`remove` 只在该文件没被改过时才删它。务必装上规则文件：模型靠它才会把证据写回去，它比任何别的设置都重要
 （见[下一个问题](#从空数据库开始开箱即用吗)）。
 
+Claude Code 这边，`install` 还会装上回合结束检查（Stop 钩子）：讲解的一轮结束时缺了「本轮当作已知」那一行，或者你答了检查题、这一轮却没调
+`observe`，它就把这一轮拦一次，让模型补上。
+
 模型头几次运行 `learning_state.py` 命令时，Claude Code 会请你授权；`install --with-rules` 会打印一条可以加进去的允许规则，加了就不再询问。
 
 ## 确认它在工作
 
 ```bash
-python3 scripts/hook.py status ~/path/to/workspace            # 钩子、规则文件、数据库
-python3 scripts/hook.py doctor ~/path/to/workspace            # 全面检查并试跑一次钩子，每个问题附修法
+python3 scripts/hook.py status ~/path/to/workspace            # 两个钩子、规则文件、数据库
+python3 scripts/hook.py doctor ~/path/to/workspace            # 全面检查并把两个钩子各试跑一次，每个问题附修法
 python3 scripts/antigravity_hook.py doctor ~/path/to/workspace   # Antigravity 版
 python3 learning_state.py brief --prompt "softmax 是什么"        # 这条消息会得到什么清单
 python3 learning_state.py measure                             # 注入了几次、当作已知几个、被纠正几次
 ```
 
 钩子从不拦消息，所以它出错时一声不吭，对话里只是没有清单。`doctor` 负责把这种问题找出来：它检查 Python、SQLite 和数据库，
-再像宿主那样把登记的钩子对着一个临时数据库跑一次，每个问题都打印修法（有问题时退出码为 1）。
+再像宿主那样把登记的钩子各跑一次（清单钩子对着一个临时数据库，回合结束检查对着一份人造的会话记录），每个问题都打印修法（有问题时退出码为 1）。
 
 <details>
 <summary>示例：<code>doctor</code> 查出「装钩子的那个 Python 已经卸掉了」（工具的输出是英文，路径做了缩短）</summary>
@@ -138,11 +141,13 @@ Python (/opt/miniconda3/bin/python3)
   ok       Python 3.13.13 with SQLite 3.51.2
 State database
   ok       ~/.local/share/dialogue-learning/state.sqlite3: 0 topics, 10 concepts, 0 briefs logged; integrity check passed
-Claude Code hook (~/path/to/workspace/.claude/settings.local.json)
+Claude Code brief hook (~/path/to/workspace/.claude/settings.local.json)
   PROBLEM  /usr/local/bin/python3.11 ~/Prophesier/hooks/claude_prompt_brief.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/Prophesier/scripts/hook.py install ~/path/to/workspace
   ok       ~/path/to/workspace/.claude/rules/dialogue-learning.md: installed and up to date
+Claude Code end-of-turn check (Stop hook)
+  PROBLEM  /usr/local/bin/python3.11 ~/Prophesier/hooks/claude_stop_check.py || true: its Python no longer exists: /usr/local/bin/python3.11. Fix: python3 ~/Prophesier/scripts/hook.py install ~/path/to/workspace
 
-1 problem(s) found; each PROBLEM line says how to fix it.
+2 problem(s) found; each PROBLEM line says how to fix it.
 ```
 
 </details>
@@ -195,7 +200,7 @@ flowchart LR
 | 命令 | 作用 |
 | --- | --- |
 | `graph TOPIC --revision N` | 登记或修订一个主题的前置依赖图；`new_concepts` 和节点的 `concepts` 在同一个事务里写入 |
-| `ask TOPIC ROUND` | 发检查题之前先登记 1 到 3 道 |
+| `ask TOPIC ROUND` | 发检查题之前先登记 1 到 3 道；原样重发你跳过的题，或者再考你已经独立答对、还没到复查时间的节点，都会被拒收（是你明确要求的就加 `--user-requested`） |
 | `observe TOPIC EVENT` | 记录用户的表现，状态由程序推出 |
 | `feedback A [B ...] --outcome unclear\|verbose` | 一个字母的纠正（也可以写概念 ID） |
 | `brief --prompt TEXT [--log]` / `brief --topic TOPIC` | 钩子会注入的清单（只是预览；没有钩子的宿主加 `--log`，像钩子一样记进日志）/ 一个主题里各概念的档位 |
@@ -203,8 +208,8 @@ flowchart LR
 | `concepts search\|show\|add\|map\|merge\|import\|export\|strict` | 概念表和「节点到概念」的映射（`strict on` 会让 `graph` 拒绝带有未映射节点的写入：等你的智能体能稳定地写图之后，这是个好护栏） |
 | `measure` | 命中率、各档计数、被纠正的次数、每 100 个当作已知的概念里漏讲了几个 |
 
-环境变量：`DIALOGUE_LEARNING_DB`（数据库路径，命令行和两个钩子都认）、`DIALOGUE_LEARNING_BRIEF=0`（临时关掉钩子）、
-`DIALOGUE_LEARNING_STATE`（Antigravity 钩子的去重记录）。默认数据库：`~/.local/share/dialogue-learning/state.sqlite3`，放在私有（`0700`）文件夹里。
+环境变量：`DIALOGUE_LEARNING_DB`（数据库路径，命令行和各个钩子都认）、`DIALOGUE_LEARNING_BRIEF=0`（临时关掉清单钩子）、
+`DIALOGUE_LEARNING_STOP_CHECK=0`（临时关掉回合结束检查）、`DIALOGUE_LEARNING_STATE`（Antigravity 钩子的去重记录）。默认数据库：`~/.local/share/dialogue-learning/state.sqlite3`，放在私有（`0700`）文件夹里。
 钩子读取的是*宿主程序*的环境变量，而不是你当前 shell 的：如果要换数据库路径，请在启动宿主的地方设置，或者保持默认，让所有工具指向同一个库。
 
 ## 和同类项目比
@@ -225,8 +230,8 @@ flowchart LR
 learning_state.py            命令行（graph、ask、observe、feedback、brief、show、concepts、measure ……）
 learning_mastery.py          节点状态和 FSRS 形状的记忆模型
 dialogue_learning/           schema、state、concepts、belief（分档）、brief、backtest、doctor（环境检查）
-hooks/                       claude_prompt_brief.py、antigravity_brief.py
-scripts/                     hook.py、antigravity_hook.py（安装器）、conversation_stats.py
+hooks/                       claude_prompt_brief.py、claude_stop_check.py、antigravity_brief.py
+scripts/                     hook.py、antigravity_hook.py（安装器）、conversation_stats.py、rule_violations.py
 rules/                       learning-loop.md（通用）、claude-md-snippet.md、antigravity-rule.md
 examples/                    quickstart.py、demo_concepts.json
 tests/                       unittest 测试套件（不联网、不跳过、不依赖日期）
@@ -235,6 +240,7 @@ ARCHITECTURE.md              设计、数据模型、平台协议、局限与路
 
 `python3 scripts/conversation_stats.py ~/.claude/projects/<你的项目文件夹> [--since 2026-11-24]` 从 Claude Code 的会话日志里量每一轮回复的篇幅、等待时间和工具调用。
 装之前用 `--all-sessions` 记一份基线（默认只统计用过这个工具的会话），之后隔一段时间再量一次对比。
+`python3 scripts/rule_violations.py` 用同一批日志数一数，模型漏了几次「本轮当作已知」那一行、你答题之后漏了几次 `observe`（和回合结束检查查的是同两项）。
 
 ## 开发
 

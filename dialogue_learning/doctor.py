@@ -7,7 +7,7 @@ Two kinds of callers:
   not in a traceback.
 - The installers' `doctor` subcommands use the rest: they check this Python, the state database and every hook command
   registered in a workspace, and run each hook once, through the shell as the host would, against a throw-away
-  database.
+  database (the Claude Code end-of-turn check against a made-up transcript).
 
 The hooks themselves stay silent on every error, because they must never block a message; `doctor` is where a broken
 installation becomes visible. This module loads only the standard library, and sqlite3 only inside functions, so it can
@@ -201,6 +201,66 @@ def try_hook(command, script_name, payload, injected_text):
     return "it ran but returned no brief" + (f" ({reason})" if reason else "")
 
 
+def probe_transcript():
+    """The made-up session transcript (Claude Code's .jsonl format) that an end-of-turn check is test-run against: a
+    teaching turn that ran `observe`, whose brief lists "A 当已知" and whose reply has no assumptions line. A working
+    hook holds it."""
+    stamp = "2026-01-01T00:00:{:02d}Z".format
+    entries = [
+        {"type": "user", "timestamp": stamp(0), "message": {"role": "user", "content": PROBE_MESSAGE}},
+        {"type": "attachment", "timestamp": stamp(1), "attachment": {
+            "type": "hook_additional_context", "hookEvent": "UserPromptSubmit",
+            "content": [f"{BRIEF_HEADER}（learning_state.py brief）\n消息里提到的概念：\n"
+                        "A 当已知：Softmax（doctor-probe）——doctor probe"]}},
+        {"type": "assistant", "timestamp": stamp(2), "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "name": "Bash", "input": {"command": "python3 learning_state.py observe doctor-probe e1"}}]}},
+        {"type": "assistant", "timestamp": stamp(3), "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "An explanation written by a doctor test run. " * 10}]}},
+    ]
+    return "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in entries)
+
+
+def try_stop_hook(command, script_name, workspace):
+    """Run a registered end-of-turn check (Claude Code Stop hook) once, through the shell as Claude Code does, against
+    the made-up transcript.
+
+    Returns None when it held the turn, otherwise what went wrong (a message starting with "not tested" when the run
+    was not attempted). The transcript and the hook's record of held turns both live in a temporary folder;
+    DIALOGUE_LEARNING_STOP_DEBUG makes the hook print the cause of an error to stderr.
+    """
+    assignments, interpreter, script = command_parts(command, script_name)
+    if interpreter is None or script is None:
+        return "not tested: the command does not name the hook script"
+    if any(word.startswith("DIALOGUE_LEARNING_") for word in assignments):
+        return "not tested: the command sets DIALOGUE_LEARNING_* itself, and a test run must not touch the real records"
+    shell = shutil.which("sh")
+    if shell is None:
+        return "not tested: there is no POSIX shell (sh) to run it with; Windows is untested"
+    with tempfile.TemporaryDirectory(prefix="prophesier-doctor-") as folder:
+        transcript = Path(folder) / "probe.jsonl"
+        transcript.write_text(probe_transcript(), encoding="utf-8")
+        env = {key: value for key, value in os.environ.items() if not key.startswith("DIALOGUE_LEARNING_")}
+        env.update(DIALOGUE_LEARNING_DB=str(Path(folder) / "probe.sqlite3"),
+                   DIALOGUE_LEARNING_STOP_STATE=str(Path(folder) / "stop-check.json"), DIALOGUE_LEARNING_STOP_DEBUG="1")
+        payload = json.dumps({"session_id": "prophesier-doctor", "transcript_path": str(transcript),
+                              "cwd": str(workspace), "hook_event_name": "Stop", "stop_hook_active": False,
+                              "last_assistant_message": ""})
+        try:
+            result = subprocess.run([shell, "-c", command], input=payload, capture_output=True, text=True,
+                                    timeout=60, env=env)
+        except (OSError, subprocess.SubprocessError) as error:
+            return f"it could not be run: {error}"
+    try:
+        output = json.loads(result.stdout)
+        held = output.get("decision") == "block" and "本轮当作已知" in output.get("reason", "")
+    except (ValueError, AttributeError, TypeError):
+        held = False
+    if held:
+        return None
+    reason = last_line(result.stderr)
+    return "it ran but did not hold the made-up turn that lacked the assumptions line" + (f" ({reason})" if reason else "")
+
+
 class Report:
     """Prints a doctor run line by line and counts the problems."""
 
@@ -265,6 +325,33 @@ def check_hooks(report, commands, script_name, payload_for, injected_text, fix):
         failure = try_hook(command, script_name, payload_for(command), injected_text)
         if failure is None:
             report.ok(f"{command}: a test run against a throw-away database returned a brief")
+        elif failure.startswith("not tested"):
+            report.note(f"{command}: {failure}")
+        else:
+            report.problem(f"{command}: {failure}. Fix: run install again with a Python that passes the checks "
+                           f"above: {fix}")
+
+
+def check_stop_hooks(report, commands, script_name, workspace, fix):
+    """Check every registered end-of-turn check (Claude Code Stop hook), and test-run each one that can run against the
+    made-up transcript.
+
+    A missing one is only a note: the brief works without it, it just loses the reminder at the end of a turn.
+    """
+    if not commands:
+        report.note(f"not installed (was this folder installed before the end-of-turn check existed?). To add it: {fix}")
+        return
+    if len(commands) > 1:
+        report.problem(f"registered {len(commands)} times, so every turn is checked {len(commands)} times. "
+                       f"Fix: {fix} (it keeps one)")
+    for command in commands:
+        problems = command_problems(command, script_name)
+        if problems:
+            report.problem(f"{command}: {'; '.join(problems)}. Fix: {fix}")
+            continue
+        failure = try_stop_hook(command, script_name, workspace)
+        if failure is None:
+            report.ok(f"{command}: a test run against a made-up transcript held the turn that lacked the assumptions line")
         elif failure.startswith("not tested"):
             report.note(f"{command}: {failure}")
         else:
