@@ -131,6 +131,38 @@ what is missing.
 Expect Claude Code to ask permission the first few times the model runs a `learning_state.py` command;
 `install --with-rules` prints an allow rule you can add so it stops asking.
 
+## Recommended thinking effort
+
+**Run learning chats at `medium` effort, not at `max`.** `medium` is Claude Code's default for Claude Opus 5.5,
+Sonnet 5.5, Haiku 5.5 and Fable 5.2 (as of December 2026), so on those models leaving the setting alone is enough.
+
+```bash
+claude --effort medium      # for one session
+```
+
+Inside a session, `/effort medium` does the same, and Claude Code keeps it for that model. An exported
+`CLAUDE_CODE_EFFORT_LEVEL` overrides both. The levels each model offers and their defaults are in the
+[Claude Code documentation](https://code.claude.com/docs/en/model-config#adjust-effort-level).
+
+The rule file gives the model a routine for every learning turn: read the brief, write the first paragraph, then run
+`graph`, `ask` or `observe`. The likely cost of a high effort level is that the model deliberates over that routine
+before it writes, so the first sentence comes late. That is an inference from the turns below; no test isolated it.
+
+The evidence behind this recommendation is thin, so read it as a starting point:
+
+| Effort | What was observed | Where |
+| --- | --- | --- |
+| `medium` | The first sentence came after a median of 19 s (29 s at most), the whole turn took a median of 47 s, and 67 of 74 scripted behaviour checks passed | 23 scripted turns on 2026-12-19: Opus 5.5, Claude Code 2.1.347, hooks installed |
+| `medium` | One turn thought for 6.5 minutes before its first sentence | 1 of 26 turns in that setup, counting a 3-turn trial run |
+| `max` | A one-line question, asking to confirm that a cost was about 2 log n, got 2.5 minutes of thinking, about 22,000 output tokens, and then tool calls. Its first sentence came after 8 minutes | One turn of the author's own use: Opus 5.5, late in a long session |
+
+- The scripted turns ran on the development version this repository is synced from. Its rule file is shorter than the
+  one shipped here.
+- `low`, `high` and `xhigh` were not measured, and no two levels were compared on the same turns. The Claude Code
+  documentation itself calls `max` "prone to overthinking".
+- Nothing was measured on Antigravity or other hosts. Start from the host's default.
+- These are waiting times under the rule file. They do not show whether the tool helps you learn.
+
 ## Check that it works
 
 ```bash
